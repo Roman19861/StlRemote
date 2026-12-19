@@ -145,14 +145,51 @@
     }
     .file-chip {
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 8px 10px;
+      flex-direction: column;
+      gap: 7px;
+      padding: 9px 10px;
       background: rgba(79, 140, 255, 0.12);
       border: 1px solid rgba(79, 140, 255, 0.45);
       border-radius: 8px;
       font-size: 13px;
+    }
+    .file-chip-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .file-chip-controls {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .h-preset {
+      padding: 3px 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: #101319;
+      color: var(--muted);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .h-preset:hover { color: #fff; border-color: var(--accent); }
+    .h-preset.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+    .h-input {
+      width: 68px;
+      padding: 3px 6px;
+      border-radius: 6px;
+      border: 1px solid var(--card-border);
+      background: #101319;
+      color: #fff;
+      font-size: 12px;
+      text-align: right;
     }
     .file-chip-info {
       min-width: 0;
@@ -358,24 +395,33 @@
     }
 
     function renderPendingFiles() {
-      const auto = document.getElementById("autoHeight").checked;
-      const defH = parseFloat(document.getElementById("targetHeight").value) || 200;
       if (pendingFiles.length === 0) {
         selectedFilesEl.innerHTML = '<div class="file-list-empty">Файлы не выбраны</div>';
         submitBtn.disabled = true;
         submitBtn.textContent = "Отправить в обработку";
         return;
       }
-      selectedFilesEl.innerHTML = pendingFiles.map((f, idx) => {
-        const sizeMb = (f.size / 1e6).toFixed(1);
-        const h = auto ? detectHeightFromName(f.name, defH) : defH;
+      const presets = [100, 150, 200, 250];
+      selectedFilesEl.innerHTML = pendingFiles.map((item, idx) => {
+        const sizeMb = (item.file.size / 1e6).toFixed(1);
+        const h = item.height;
+        const btns = presets.map(p =>
+          `<button type="button" class="h-preset ${Number(h) === p ? "active" : ""}" data-idx="${idx}" data-h="${p}">${p}</button>`
+        ).join("");
         return `
           <div class="file-chip">
-            <div class="file-chip-info">
-              <div class="file-chip-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
-              <div class="file-chip-meta">${sizeMb} МБ • высота: ${h} мм</div>
+            <div class="file-chip-top">
+              <div class="file-chip-info">
+                <div class="file-chip-name" title="${escapeHtml(item.file.name)}">${escapeHtml(item.file.name)}</div>
+                <div class="file-chip-meta">${sizeMb} МБ</div>
+              </div>
+              <button type="button" class="file-chip-remove" data-idx="${idx}" title="Убрать из списка">×</button>
             </div>
-            <button type="button" class="file-chip-remove" data-idx="${idx}" title="Убрать из списка">×</button>
+            <div class="file-chip-controls">
+              ${btns}
+              <input type="number" class="h-input" data-idx="${idx}" value="${h}" min="20" max="1000" step="1" />
+              <span style="font-size:12px;color:var(--muted);">мм</span>
+            </div>
           </div>
         `;
       }).join("");
@@ -384,24 +430,47 @@
     }
 
     function addFiles(files) {
+      const auto = document.getElementById("autoHeight").checked;
+      const defH = parseFloat(document.getElementById("targetHeight").value) || 200;
       const incoming = Array.from(files).filter(f => f.name.toLowerCase().endsWith(".stl"));
       for (const f of incoming) {
-        const exists = pendingFiles.some(p => p.name === f.name && p.size === f.size);
-        if (!exists) pendingFiles.push(f);
+        const exists = pendingFiles.some(p => p.file.name === f.name && p.file.size === f.size);
+        if (!exists) {
+          const h = auto ? detectHeightFromName(f.name, defH) : defH;
+          pendingFiles.push({ file: f, height: h });
+        }
       }
       renderPendingFiles();
     }
 
     selectedFilesEl.addEventListener("click", (e) => {
-      const btn = e.target.closest(".file-chip-remove");
-      if (!btn) return;
-      const idx = parseInt(btn.dataset.idx, 10);
-      pendingFiles.splice(idx, 1);
-      renderPendingFiles();
+      const rem = e.target.closest(".file-chip-remove");
+      if (rem) {
+        pendingFiles.splice(parseInt(rem.dataset.idx, 10), 1);
+        renderPendingFiles();
+        return;
+      }
+      const presetBtn = e.target.closest(".h-preset");
+      if (presetBtn) {
+        const idx = parseInt(presetBtn.dataset.idx, 10);
+        pendingFiles[idx].height = parseFloat(presetBtn.dataset.h);
+        renderPendingFiles();
+      }
     });
 
-    document.getElementById("autoHeight").addEventListener("change", renderPendingFiles);
-    document.getElementById("targetHeight").addEventListener("input", renderPendingFiles);
+    selectedFilesEl.addEventListener("input", (e) => {
+      const inp = e.target.closest(".h-input");
+      if (!inp) return;
+      const idx = parseInt(inp.dataset.idx, 10);
+      const val = parseFloat(inp.value);
+      if (!isNaN(val) && val > 0) {
+        pendingFiles[idx].height = val;
+        const chip = inp.closest(".file-chip");
+        chip.querySelectorAll(".h-preset").forEach(b => {
+          b.classList.toggle("active", parseFloat(b.dataset.h) === val);
+        });
+      }
+    });
 
     dropzone.addEventListener("click", () => fileInput.click());
     fileInput.addEventListener("change", (e) => { addFiles(e.target.files); fileInput.value = ""; });
@@ -421,12 +490,12 @@
       submitBtn.disabled = true;
 
       for (let i = 0; i < toSend.length; i++) {
-        const file = toSend[i];
+        const item = toSend[i];
         submitBtn.textContent = `Загрузка ${i + 1} из ${toSend.length}...`;
         const fd = new FormData();
-        fd.append("file", file);
-        fd.append("target_height", document.getElementById("targetHeight").value);
-        fd.append("auto_height_from_name", document.getElementById("autoHeight").checked);
+        fd.append("file", item.file);
+        fd.append("target_height", item.height);
+        fd.append("auto_height_from_name", "false");
         fd.append("wall", document.getElementById("wall").value);
         fd.append("bottom", document.getElementById("bottom").value);
         fd.append("hole_diam", document.getElementById("holeDiam").value);
