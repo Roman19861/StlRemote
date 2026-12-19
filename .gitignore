@@ -1,0 +1,9 @@
+*.stl
+*.STL
+output/
+uploads/
+_work*/
+__pycache__/
+*.pyc
+.venv/
+venv/

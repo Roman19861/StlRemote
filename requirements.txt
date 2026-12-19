@@ -1,0 +1,4 @@
+pymeshlab
+fastapi
+uvicorn
+python-multipart

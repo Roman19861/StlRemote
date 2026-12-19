@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SLA STL Prep — Подготовка фигурок к фотополимерной печати</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --card: #181c23;
+      --card-border: #272d38;
+      --text: #e8ecf2;
+      --muted: #93a0b4;
+      --accent: #4f8cff;
+      --accent-hover: #3b76e8;
+      --ok: #2ecc71;
+      --warn: #f39c12;
+      --err: #e74c3c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 20px 60px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    h1 { margin: 0; font-size: 24px; font-weight: 700; }
+    .subtitle { color: var(--muted); font-size: 14px; margin-top: 4px; }
+    .grid {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 860px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      margin: 0 0 14px;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .dropzone {
+      border: 2px dashed #394354;
+      border-radius: 12px;
+      padding: 28px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color .2s, background .2s;
+      margin-bottom: 16px;
+    }
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: rgba(79, 140, 255, 0.08);
+    }
+    .dropzone strong { display: block; margin-bottom: 6px; font-size: 15px; }
+    .dropzone span { color: var(--muted); font-size: 13px; }
+    .field { margin-bottom: 12px; }
+    .field label {
+      display: block;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+    .field input[type="number"] {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      background: #101319;
+      color: var(--text);
+      font-size: 14px;
+    }
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text);
+      margin-bottom: 14px;
+      cursor: pointer;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 11px 16px;
+      border-radius: 9px;
+      border: none;
+      background: var(--accent);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background .15s;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-full { width: 100%; }
+    .btn-ok { background: #239b56; }
+    .btn-ok:hover { background: #1e8449; }
+    .file-list {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    .jobs-list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .job-card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 16px;
+      display: grid;
+      grid-template-columns: 160px 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 640px) {
+      .job-card { grid-template-columns: 1fr; }
+    }
+    .preview-box {
+      width: 160px;
+      height: 160px;
+      border-radius: 10px;
+      background: #101319;
+      border: 1px solid var(--card-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      color: var(--muted);
+      font-size: 12px;
+      text-align: center;
+      padding: 8px;
+    }
+    .preview-box img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .job-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .job-title { font-weight: 700; font-size: 16px; word-break: break-all; }
+    .badge {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #272d38;
+    }
+    .badge.queued { color: var(--muted); }
+    .badge.processing { color: var(--warn); background: rgba(243, 156, 18, 0.14); }
+    .badge.done { color: var(--ok); background: rgba(46, 204, 113, 0.14); }
+    .badge.error { color: var(--err); background: rgba(231, 76, 60, 0.14); }
+    .meta { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+    .logs {
+      background: #0c0e12;
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      color: #b7c2d4;
+      max-height: 120px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      margin-bottom: 10px;
+    }
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 40px 20px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>SLA STL Prep</h1>
+        <div class="subtitle">Масштабирование → ремонт сетки → полая оболочка с утолщённым дном и дренажом</div>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Новая задача</h2>
+        <div class="dropzone" id="dropzone">
+          <strong>Перетащите STL-файлы сюда</strong>
+          <span>или нажмите для выбора (можно несколько)</span>
+          <input type="file" id="fileInput" accept=".stl" multiple hidden />
+        </div>
+        <div class="file-list" id="selectedFiles">Файлы не выбраны</div>
+
+        <div class="field">
+          <label for="targetHeight">Целевая высота (мм)</label>
+          <input type="number" id="targetHeight" value="200" step="1" min="20" max="1000" />
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="autoHeight" checked />
+          Брать высоту из имени файла (напр. 25см → 250 мм)
+        </label>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="wall">Стенка (мм)</label>
+            <input type="number" id="wall" value="1.8" step="0.1" min="0.8" max="10" />
+          </div>
+          <div class="field">
+            <label for="bottom">Дно (мм)</label>
+            <input type="number" id="bottom" value="5.0" step="0.5" min="1.0" max="20" />
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="holeDiam">Отверстия дна (мм)</label>
+            <input type="number" id="holeDiam" value="10.0" step="0.5" min="2.0" max="30" />
+          </div>
+          <div class="field">
+            <label for="channelDiam">Каналы карманов (мм)</label>
+            <input type="number" id="channelDiam" value="3.5" step="0.5" min="2.0" max="10" />
+          </div>
+        </div>
+
+        <button class="btn btn-full" id="submitBtn" disabled>Отправить в обработку</button>
+      </div>
+
+      <div>
+        <div class="jobs-list" id="jobsList">
+          <div class="card empty">Пока нет задач. Загрузите STL слева, чтобы начать обработку.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("fileInput");
+    const selectedFilesEl = document.getElementById("selectedFiles");
+    const submitBtn = document.getElementById("submitBtn");
+    const jobsList = document.getElementById("jobsList");
+    let pendingFiles = [];
+
+    function updateSelected(files) {
+      pendingFiles = Array.from(files).filter(f => f.name.toLowerCase().endsWith(".stl"));
+      if (pendingFiles.length === 0) {
+        selectedFilesEl.textContent = "Файлы не выбраны";
+        submitBtn.disabled = true;
+      } else {
+        selectedFilesEl.textContent = "Выбрано: " + pendingFiles.map(f => f.name).join(", ");
+        submitBtn.disabled = false;
+      }
+    }
+
+    dropzone.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", (e) => updateSelected(e.target.files));
+    dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      updateSelected(e.dataTransfer.files);
+    });
+
+    submitBtn.addEventListener("click", async () => {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Загрузка...";
+      for (const file of pendingFiles) {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("target_height", document.getElementById("targetHeight").value);
+        fd.append("auto_height_from_name", document.getElementById("autoHeight").checked);
+        fd.append("wall", document.getElementById("wall").value);
+        fd.append("bottom", document.getElementById("bottom").value);
+        fd.append("hole_diam", document.getElementById("holeDiam").value);
+        fd.append("num_holes", "2");
+        fd.append("channel_diam", document.getElementById("channelDiam").value);
+        await fetch("/api/upload", { method: "POST", body: fd });
+      }
+      pendingFiles = [];
+      fileInput.value = "";
+      selectedFilesEl.textContent = "Файлы отправлены в очередь";
+      submitBtn.textContent = "Отправить в обработку";
+      await refreshJobs();
+    });
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    async function refreshJobs() {
+      const resp = await fetch("/api/jobs");
+      const jobs = await resp.json();
+      if (!jobs.length) {
+        jobsList.innerHTML = '<div class="card empty">Пока нет задач. Загрузите STL слева, чтобы начать обработку.</div>';
+        return;
+      }
+      jobsList.innerHTML = jobs.map(j => {
+        const p = j.params;
+        const duration = j.finished_at && j.started_at ? ` (${(j.finished_at - j.started_at).toFixed(1)} с)` : "";
+        const previewHtml = j.preview_png
+          ? `<a href="/output/${encodeURIComponent(j.preview_png)}" target="_blank"><img src="/output/${encodeURIComponent(j.preview_png)}" alt="Превью" /></a>`
+          : `<span>${escapeHtml(j.stage)}</span>`;
+        const downloadHtml = j.result_stl
+          ? `<a class="btn btn-ok" href="/api/download/${encodeURIComponent(j.result_stl)}">Скачать ${escapeHtml(j.result_stl)} (${j.result_size_mb} МБ)</a>`
+          : "";
+        const errHtml = j.error ? `<div style="color:var(--err);font-size:13px;margin-bottom:8px;">Ошибка: ${escapeHtml(j.error)}</div>` : "";
+        const summaryHtml = j.summary ? `<div class="meta">${escapeHtml(j.summary)}</div>` : "";
+        return `
+          <div class="job-card">
+            <div class="preview-box">${previewHtml}</div>
+            <div>
+              <div class="job-head">
+                <div class="job-title">${escapeHtml(j.filename)}</div>
+                <span class="badge ${j.status}">${escapeHtml(j.stage)}${duration}</span>
+              </div>
+              <div class="meta">Высота: ${p.target_height} мм • Стенка: ${p.wall} мм • Дно: ${p.bottom} мм • Отверстия: Ø${p.hole_diam} мм</div>
+              ${summaryHtml}
+              ${errHtml}
+              ${j.logs.length ? `<div class="logs">${escapeHtml(j.logs.slice(-12).join("\n"))}</div>` : ""}
+              ${downloadHtml}
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    refreshJobs();
+    setInterval(refreshJobs, 2000);
+  </script>
+</body>
+</html>
