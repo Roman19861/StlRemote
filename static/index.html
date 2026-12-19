@@ -127,10 +127,77 @@
     .btn-ok { background: #239b56; }
     .btn-ok:hover { background: #1e8449; }
     .file-list {
+      margin-bottom: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .file-list-empty {
       font-size: 13px;
       color: var(--muted);
-      margin-bottom: 12px;
+      padding: 8px 10px;
+      background: #101319;
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      text-align: center;
     }
+    .file-chip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      background: rgba(79, 140, 255, 0.12);
+      border: 1px solid rgba(79, 140, 255, 0.45);
+      border-radius: 8px;
+      font-size: 13px;
+    }
+    .file-chip-info {
+      min-width: 0;
+      flex: 1;
+    }
+    .file-chip-name {
+      font-weight: 600;
+      color: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .file-chip-meta {
+      font-size: 12px;
+      color: #9ec0ff;
+    }
+    .file-chip-remove {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    .file-chip-remove:hover {
+      color: #fff;
+      background: rgba(231, 76, 60, 0.25);
+    }
+    .queue-summary {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+      padding: 12px 16px;
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .queue-summary strong { color: var(--text); }
     .jobs-list {
       display: flex;
       flex-direction: column;
@@ -223,10 +290,12 @@
         <h2>Новая задача</h2>
         <div class="dropzone" id="dropzone">
           <strong>Перетащите STL-файлы сюда</strong>
-          <span>или нажмите для выбора (можно несколько)</span>
+          <span>или нажмите для выбора — можно докидывать из разных папок</span>
           <input type="file" id="fileInput" accept=".stl" multiple hidden />
         </div>
-        <div class="file-list" id="selectedFiles">Файлы не выбраны</div>
+        <div class="file-list" id="selectedFiles">
+          <div class="file-list-empty">Файлы не выбраны</div>
+        </div>
 
         <div class="field">
           <label for="targetHeight">Целевая высота (мм)</label>
@@ -263,6 +332,7 @@
       </div>
 
       <div>
+        <div class="queue-summary" id="queueSummary">Очередь пуста</div>
         <div class="jobs-list" id="jobsList">
           <div class="card empty">Пока нет задач. Загрузите STL слева, чтобы начать обработку.</div>
         </div>
@@ -276,33 +346,83 @@
     const selectedFilesEl = document.getElementById("selectedFiles");
     const submitBtn = document.getElementById("submitBtn");
     const jobsList = document.getElementById("jobsList");
+    const queueSummary = document.getElementById("queueSummary");
     let pendingFiles = [];
 
-    function updateSelected(files) {
-      pendingFiles = Array.from(files).filter(f => f.name.toLowerCase().endsWith(".stl"));
-      if (pendingFiles.length === 0) {
-        selectedFilesEl.textContent = "Файлы не выбраны";
-        submitBtn.disabled = true;
-      } else {
-        selectedFilesEl.textContent = "Выбрано: " + pendingFiles.map(f => f.name).join(", ");
-        submitBtn.disabled = false;
-      }
+    function detectHeightFromName(name, fallback) {
+      const mCm = name.match(/(\d+(?:[.,]\d+)?)\s*(?:см|cm)\b/i);
+      if (mCm) return parseFloat(mCm[1].replace(",", ".")) * 10;
+      const mMm = name.match(/(\d+(?:[.,]\d+)?)\s*(?:мм|mm)\b/i);
+      if (mMm) return parseFloat(mMm[1].replace(",", "."));
+      return fallback;
     }
 
+    function renderPendingFiles() {
+      const auto = document.getElementById("autoHeight").checked;
+      const defH = parseFloat(document.getElementById("targetHeight").value) || 200;
+      if (pendingFiles.length === 0) {
+        selectedFilesEl.innerHTML = '<div class="file-list-empty">Файлы не выбраны</div>';
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Отправить в обработку";
+        return;
+      }
+      selectedFilesEl.innerHTML = pendingFiles.map((f, idx) => {
+        const sizeMb = (f.size / 1e6).toFixed(1);
+        const h = auto ? detectHeightFromName(f.name, defH) : defH;
+        return `
+          <div class="file-chip">
+            <div class="file-chip-info">
+              <div class="file-chip-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
+              <div class="file-chip-meta">${sizeMb} МБ • высота: ${h} мм</div>
+            </div>
+            <button type="button" class="file-chip-remove" data-idx="${idx}" title="Убрать из списка">×</button>
+          </div>
+        `;
+      }).join("");
+      submitBtn.disabled = false;
+      submitBtn.textContent = `Поставить в очередь (${pendingFiles.length} шт.)`;
+    }
+
+    function addFiles(files) {
+      const incoming = Array.from(files).filter(f => f.name.toLowerCase().endsWith(".stl"));
+      for (const f of incoming) {
+        const exists = pendingFiles.some(p => p.name === f.name && p.size === f.size);
+        if (!exists) pendingFiles.push(f);
+      }
+      renderPendingFiles();
+    }
+
+    selectedFilesEl.addEventListener("click", (e) => {
+      const btn = e.target.closest(".file-chip-remove");
+      if (!btn) return;
+      const idx = parseInt(btn.dataset.idx, 10);
+      pendingFiles.splice(idx, 1);
+      renderPendingFiles();
+    });
+
+    document.getElementById("autoHeight").addEventListener("change", renderPendingFiles);
+    document.getElementById("targetHeight").addEventListener("input", renderPendingFiles);
+
     dropzone.addEventListener("click", () => fileInput.click());
-    fileInput.addEventListener("change", (e) => updateSelected(e.target.files));
+    fileInput.addEventListener("change", (e) => { addFiles(e.target.files); fileInput.value = ""; });
     dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
     dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
     dropzone.addEventListener("drop", (e) => {
       e.preventDefault();
       dropzone.classList.remove("dragover");
-      updateSelected(e.dataTransfer.files);
+      addFiles(e.dataTransfer.files);
     });
 
     submitBtn.addEventListener("click", async () => {
+      if (!pendingFiles.length) return;
+      const toSend = [...pendingFiles];
+      pendingFiles = [];
+      renderPendingFiles();
       submitBtn.disabled = true;
-      submitBtn.textContent = "Загрузка...";
-      for (const file of pendingFiles) {
+
+      for (let i = 0; i < toSend.length; i++) {
+        const file = toSend[i];
+        submitBtn.textContent = `Загрузка ${i + 1} из ${toSend.length}...`;
         const fd = new FormData();
         fd.append("file", file);
         fd.append("target_height", document.getElementById("targetHeight").value);
@@ -313,12 +433,9 @@
         fd.append("num_holes", "2");
         fd.append("channel_diam", document.getElementById("channelDiam").value);
         await fetch("/api/upload", { method: "POST", body: fd });
+        await refreshJobs();
       }
-      pendingFiles = [];
-      fileInput.value = "";
-      selectedFilesEl.textContent = "Файлы отправлены в очередь";
-      submitBtn.textContent = "Отправить в обработку";
-      await refreshJobs();
+      renderPendingFiles();
     });
 
     function escapeHtml(s) {
@@ -328,6 +445,13 @@
     async function refreshJobs() {
       const resp = await fetch("/api/jobs");
       const jobs = await resp.json();
+      const cntProc = jobs.filter(j => j.status === "processing").length;
+      const cntQueue = jobs.filter(j => j.status === "queued").length;
+      const cntDone = jobs.filter(j => j.status === "done").length;
+      const cntErr = jobs.filter(j => j.status === "error").length;
+      queueSummary.innerHTML = jobs.length
+        ? `<span><strong>Всего:</strong> ${jobs.length} • <strong>В работе:</strong> ${cntProc} • <strong>В очереди:</strong> ${cntQueue} • <strong>Готово:</strong> ${cntDone}${cntErr ? ` • <strong>Ошибок:</strong> ${cntErr}` : ""}</span>`
+        : "Очередь пуста";
       if (!jobs.length) {
         jobsList.innerHTML = '<div class="card empty">Пока нет задач. Загрузите STL слева, чтобы начать обработку.</div>';
         return;
