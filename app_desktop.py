@@ -4,6 +4,7 @@ import socket
 import sys
 import threading
 import time
+import traceback
 
 
 def _run_job_mode(payload_json: str) -> int:
@@ -13,26 +14,31 @@ def _run_job_mode(payload_json: str) -> int:
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 
-    import pipeline
+    try:
+        import pipeline
 
-    p = json.loads(payload_json)
-    pipeline.process_one(
-        p["src_path"],
-        p["workspace"],
-        p["output_dir"],
-        target_height_mm=p["target_height"],
-        wall_mm=p["wall"],
-        bottom_mm=p["bottom"],
-        hole_diam_mm=p["hole_diam"],
-        num_holes=p["num_holes"],
-        channel_diam_mm=p["channel_diam"],
-        work_subdir=p["work_subdir"],
-        part_number=p.get("part_number", ""),
-        decimate_target=p.get("decimate_target", 0),
-        top_pin=p.get("top_pin", True),
-    )
-    sys.stdout.flush()
-    return 0
+        p = json.loads(payload_json)
+        pipeline.process_one(
+            p["src_path"],
+            p["workspace"],
+            p["output_dir"],
+            target_height_mm=p["target_height"],
+            wall_mm=p["wall"],
+            bottom_mm=p["bottom"],
+            hole_diam_mm=p["hole_diam"],
+            num_holes=p["num_holes"],
+            channel_diam_mm=p["channel_diam"],
+            work_subdir=p["work_subdir"],
+            part_number=p.get("part_number", ""),
+            decimate_target=p.get("decimate_target", 0),
+            top_pin=p.get("top_pin", True),
+        )
+        sys.stdout.flush()
+        return 0
+    except Exception:
+        traceback.print_exc(file=sys.stdout)
+        sys.stdout.flush()
+        return 1
 
 
 def _find_free_port(preferred: int = 8000) -> int:
@@ -86,7 +92,7 @@ def main():
     _wait_for_server(port, timeout=10.0)
 
     local_ip = server.get_local_ip()
-    title = f"SLA STL Prep v1.4.0 — Подготовка моделей к SLA-печати (LAN: http://{local_ip}:{port})"
+    title = f"SLA STL Prep v1.4.1 — Подготовка моделей к SLA-печати (LAN: http://{local_ip}:{port})"
 
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.create_window(

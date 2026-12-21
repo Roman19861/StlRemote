@@ -92,6 +92,20 @@ def run_prusa_info(stl_path):
     return res.stdout.strip()
 
 
+def _safe_reorient_faces(ms):
+    """Безопасно выравнивает нормали в PyMeshLab; если остались non-manifold грани — передаёт чистку в Blender."""
+    try:
+        ms.meshing_re_orient_faces_coherently()
+    except Exception:
+        try:
+            ms.meshing_repair_non_manifold_edges(method="Remove Faces")
+            ms.meshing_repair_non_manifold_vertices()
+            ms.meshing_remove_unreferenced_vertices()
+            ms.meshing_re_orient_faces_coherently()
+        except Exception:
+            print("  [2/5 Ремонт PyMeshLab] Остались non-manifold грани, выравнивание нормалей передано в Blender.")
+
+
 def prescale_and_repair(src_stl, repaired_stl, preview_stl, target_height_mm, decimate_target=0):
     """Сначала масштабирует модель до ~target_height_mm, затем ремонтирует сетку, опционально сжимает и делает превью."""
     t0 = time.time()
@@ -119,8 +133,11 @@ def prescale_and_repair(src_stl, repaired_stl, preview_stl, target_height_mm, de
     ms.meshing_remove_duplicate_faces()
     ms.meshing_repair_non_manifold_edges()
     ms.meshing_repair_non_manifold_vertices()
-    ms.meshing_close_holes(maxholesize=100)
-    ms.meshing_re_orient_faces_coherently()
+    try:
+        ms.meshing_close_holes(maxholesize=100)
+    except Exception:
+        pass
+    _safe_reorient_faces(ms)
     faces_after_repair = ms.current_mesh().face_number()
     print(f"  [2/5 Ремонт PyMeshLab] Граней: {faces_after_repair:,} ({time.time() - t0:.1f} с)")
 
@@ -137,7 +154,7 @@ def prescale_and_repair(src_stl, repaired_stl, preview_stl, target_height_mm, de
         )
         ms.meshing_repair_non_manifold_edges()
         ms.meshing_repair_non_manifold_vertices()
-        ms.meshing_re_orient_faces_coherently()
+        _safe_reorient_faces(ms)
         print(
             f"  [2/5 Умное сжатие] {faces_after_repair:,} -> {ms.current_mesh().face_number():,} граней "
             f"({time.time() - t_dec:.1f} с)"
