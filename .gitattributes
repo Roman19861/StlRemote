@@ -1,0 +1,5 @@
+* text=auto eol=crlf
+*.ico binary
+*.png binary
+*.stl binary
+*.exe binary

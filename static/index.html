@@ -373,6 +373,10 @@
             <option value="250000">Компакт — до 250k граней (быстрая нарезка, _opt250k)</option>
           </select>
         </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="topPin" checked />
+          Палочка на макушке (Ø0.5 мм × 2 мм) для последних слоёв
+        </label>
 
         <button class="btn btn-full" id="submitBtn" disabled>Отправить в обработку</button>
       </div>
@@ -403,7 +407,7 @@
 
     // Сохранение и восстановление настроек оператора в localStorage
     const SETTINGS_KEY = "sla_stl_prep_settings_v1";
-    const SETTING_IDS = ["wall", "bottom", "holeDiam", "channelDiam", "decimateTarget", "autoHeight"];
+    const SETTING_IDS = ["wall", "bottom", "holeDiam", "channelDiam", "decimateTarget", "autoHeight", "topPin"];
     function loadSavedSettings() {
       try {
         const raw = localStorage.getItem(SETTINGS_KEY);
@@ -597,6 +601,7 @@
         fd.append("channel_diam", document.getElementById("channelDiam").value);
         fd.append("part_number", (item.partNumber || "").trim());
         fd.append("decimate_target", document.getElementById("decimateTarget").value);
+        fd.append("top_pin", document.getElementById("topPin").checked ? "true" : "false");
         await fetch("/api/upload", { method: "POST", body: fd });
         await refreshJobs();
       }
@@ -644,7 +649,7 @@
                 <div class="job-title">${escapeHtml(j.filename)}</div>
                 <span class="badge ${j.status}">${escapeHtml(j.stage)}${duration}</span>
               </div>
-              <div class="meta">Высота: ${p.target_height} мм • Стенка: ${p.wall} мм • Дно: ${p.bottom} мм • Отверстия: Ø${p.hole_diam} мм${p.part_number ? ` • Номер: ${escapeHtml(p.part_number)}` : ""}${p.decimate_target ? ` • Сжатие: ${Math.round(p.decimate_target / 1000)}k` : ""}</div>
+              <div class="meta">Высота: ${p.target_height} мм • Стенка: ${p.wall} мм • Дно: ${p.bottom} мм • Отверстия: Ø${p.hole_diam} мм${p.part_number ? ` • Номер: ${escapeHtml(p.part_number)}` : ""}${p.decimate_target ? ` • Сжатие: ${Math.round(p.decimate_target / 1000)}k` : ""}${p.top_pin !== false ? " • Палочка Ø0.5×2 мм" : ""}</div>
               ${summaryHtml}
               ${warnHtml}
               ${errHtml}

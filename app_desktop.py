@@ -29,6 +29,7 @@ def _run_job_mode(payload_json: str) -> int:
         work_subdir=p["work_subdir"],
         part_number=p.get("part_number", ""),
         decimate_target=p.get("decimate_target", 0),
+        top_pin=p.get("top_pin", True),
     )
     sys.stdout.flush()
     return 0
@@ -85,7 +86,7 @@ def main():
     _wait_for_server(port, timeout=10.0)
 
     local_ip = server.get_local_ip()
-    title = f"SLA STL Prep v1.3.0 — Подготовка моделей к SLA-печати (LAN: http://{local_ip}:{port})"
+    title = f"SLA STL Prep v1.4.0 — Подготовка моделей к SLA-печати (LAN: http://{local_ip}:{port})"
 
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.create_window(

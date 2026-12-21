@@ -75,7 +75,8 @@ def _run_job_subprocess(job_id: str, job: dict):
         "channel_diam_mm=p['channel_diam'], "
         "work_subdir=p['work_subdir'], "
         "part_number=p.get('part_number', ''), "
-        "decimate_target=p.get('decimate_target', 0)"
+        "decimate_target=p.get('decimate_target', 0), "
+        "top_pin=p.get('top_pin', True)"
         ")"
     )
     payload = json.dumps(
@@ -91,6 +92,7 @@ def _run_job_subprocess(job_id: str, job: dict):
             "channel_diam": params["channel_diam"],
             "part_number": params.get("part_number", ""),
             "decimate_target": params.get("decimate_target", 0),
+            "top_pin": params.get("top_pin", True),
             "work_subdir": work_subdir,
         },
         ensure_ascii=False,
@@ -268,6 +270,7 @@ async def upload_stl(
     channel_diam: float = Form(3.5),
     part_number: str = Form(""),
     decimate_target: int = Form(0),
+    top_pin: bool = Form(True),
 ):
     if not file.filename or not file.filename.lower().endswith(".stl"):
         raise HTTPException(status_code=400, detail="Поддерживаются только файлы .stl")
@@ -311,6 +314,7 @@ async def upload_stl(
             "channel_diam": channel_diam,
             "part_number": part_number.strip(),
             "decimate_target": max(0, int(decimate_target)),
+            "top_pin": bool(top_pin),
         },
         "logs": [],
         "warnings": [],

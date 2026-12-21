@@ -880,6 +880,34 @@ def engrave_bottom_label(
     )
 
 
+def add_top_pin(outer_obj, diam_mm=0.5, height_mm=2.0, embed_mm=1.5):
+    """Добавляет маленькую круглую палочку на самой верхней точке модели для стабильной печати последних слоёв."""
+    coords = [v.co for v in outer_obj.data.vertices]
+    if not coords:
+        return
+    top_v = max(coords, key=lambda c: c.z)
+    tx, ty, tz = float(top_v.x), float(top_v.y), float(top_v.z)
+    z_bot = tz - embed_mm
+    z_top = tz + height_mm
+    total_h = z_top - z_bot
+    z_center = (z_bot + z_top) * 0.5
+
+    bpy.ops.mesh.primitive_cylinder_add(
+        vertices=24,
+        radius=diam_mm * 0.5,
+        depth=total_h,
+        location=(tx, ty, z_center),
+    )
+    pin = bpy.context.active_object
+    pin.name = "TopSupportPin"
+    apply_boolean_union(outer_obj, pin, "UnionTopPin")
+    bpy.data.objects.remove(pin, do_unlink=True)
+    print(
+        f"  [TopPin] Палочка на макушке ({tx:.1f}, {ty:.1f}): "
+        f"Ø{diam_mm:.1f} мм, +{height_mm:.1f} мм (Z=[{z_bot:.1f}..{z_top:.1f}])."
+    )
+
+
 def apply_boolean_union(target_obj, other_obj, name="BoolUnion", solver='MANIFOLD'):
     other_z_min = min((other_obj.matrix_world @ Vector(b)).z for b in other_obj.bound_box)
     before_z_min = min(v.co.z for v in target_obj.data.vertices)
@@ -945,6 +973,7 @@ def process_file(
     num_holes=NUM_HOLES,
     channel_diam_mm=CHANNEL_DIAMETER_MM,
     part_number="",
+    top_pin=True,
 ):
     t0 = time.time()
     fname = os.path.basename(filepath)
@@ -1032,6 +1061,10 @@ def process_file(
     apply_boolean_difference(outer_obj, cavity_obj, "BoolCavity")
     bpy.data.objects.remove(cavity_obj, do_unlink=True)
 
+    # 8.5. Жертвенная палочка на самой верхней точке модели (Ø0.5 мм, +2 мм вверх)
+    if top_pin:
+        add_top_pin(outer_obj, diam_mm=0.5, height_mm=2.0, embed_mm=1.5)
+
     # 7. Финальная проверка целостности
     bm = bmesh.new()
     bm.from_mesh(outer_obj.data)
@@ -1062,6 +1095,7 @@ def _parse_cli_args():
     parser.add_argument("--num-holes", type=int, default=NUM_HOLES)
     parser.add_argument("--channel-diam", type=float, default=CHANNEL_DIAMETER_MM)
     parser.add_argument("--part-number", type=str, default="")
+    parser.add_argument("--no-top-pin", action="store_true")
     return parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
 
 
@@ -1082,6 +1116,7 @@ def main():
             num_holes=args.num_holes,
             channel_diam_mm=args.channel_diam,
             part_number=args.part_number,
+            top_pin=not args.no_top_pin,
         )
         return
 

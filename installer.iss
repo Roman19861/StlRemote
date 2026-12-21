@@ -1,5 +1,5 @@
 #define MyAppName "SLA STL Prep"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.4.0"
 #define MyAppPublisher "SLA STL Prep"
 #define MyAppExeName "SLA_STL_Prep.exe"
 
