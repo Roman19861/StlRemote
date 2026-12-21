@@ -242,6 +242,8 @@ def run_blender_hollow(
     cmd = [
         blender_exe,
         "--background",
+        "--python-exit-code",
+        "1",
         "--python",
         script_path,
         "--",

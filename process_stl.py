@@ -225,6 +225,88 @@ def auto_scale_and_ground(obj, target_height_mm):
     print(f"  [Scale] Масштаб x{scale:.4f} -> высота {target_height_mm:.1f} мм, дно на Z=0.0.")
 
 
+def flatten_bottom(obj, target_height_mm, cut_mm=0.8):
+    """Срезает нижний слой (рельеф, номера, логотипы на дне) и делает основание идеально плоским на Z=0."""
+    if cut_mm <= 0.0:
+        return
+    coords = [v.co for v in obj.data.vertices]
+    z_min = min(c.z for c in coords)
+    z_max = max(c.z for c in coords)
+    if (z_max - z_min) < max(20.0, cut_mm * 5.0):
+        return
+
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
+    res = bmesh.ops.bisect_plane(
+        bm,
+        geom=geom,
+        plane_co=(0.0, 0.0, z_min + cut_mm),
+        plane_no=(0.0, 0.0, 1.0),
+        clear_inner=True,
+        clear_outer=False,
+    )
+    cut_edges = [e for e in res["geom_cut"] if isinstance(e, bmesh.types.BMEdge)]
+    if cut_edges:
+        filled = bmesh.ops.holes_fill(bm, edges=cut_edges, sides=0)
+        new_faces = [f for f in filled.get("faces", []) if isinstance(f, bmesh.types.BMFace)]
+        if new_faces:
+            bmesh.ops.triangulate(bm, faces=new_faces)
+
+    # Удаляем мелкие оторванные полости-остатки вдавленных цифр/логотипов у самого дна
+    bm.verts.ensure_lookup_table()
+    visited = set()
+    comps = []
+    for v in bm.verts:
+        if v.index in visited:
+            continue
+        c_verts = []
+        stack = [v]
+        visited.add(v.index)
+        while stack:
+            curr = stack.pop()
+            c_verts.append(curr)
+            for e in curr.link_edges:
+                other = e.other_vert(curr)
+                if other.index not in visited:
+                    visited.add(other.index)
+                    stack.append(other)
+        c_faces = set()
+        for cv in c_verts:
+            c_faces.update(cv.link_faces)
+        comps.append((c_verts, c_faces))
+
+    removed_shells = 0
+    if len(comps) > 1:
+        comps.sort(key=lambda item: len(item[1]), reverse=True)
+        to_del = []
+        for c_verts, c_faces in comps[1:]:
+            c_z_max = max(v.co.z for v in c_verts)
+            if len(c_faces) < 2000 and c_z_max <= z_min + cut_mm + 3.0:
+                to_del.extend(c_verts)
+                removed_shells += 1
+        if to_del:
+            bmesh.ops.delete(bm, geom=to_del, context='VERTS')
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(obj.data)
+    obj.data.update()
+    bm.free()
+
+    # Опускаем на Z=0 и возвращаем точную целевую высоту
+    coords = [v.co for v in obj.data.vertices]
+    new_z_min = min(c.z for c in coords)
+    new_z_max = max(c.z for c in coords)
+    obj.data.transform(Matrix.Translation(Vector((0.0, 0.0, -new_z_min))))
+    cur_h = new_z_max - new_z_min
+    if cur_h > 1e-6 and abs(cur_h - target_height_mm) > 0.05:
+        scale = target_height_mm / cur_h
+        obj.data.transform(Matrix.Scale(scale, 4))
+    obj.data.update()
+    extra = f", удалено остатков рельефа: {removed_shells}" if removed_shells else ""
+    print(f"  [FlatBottom] Дно выровнено (срезано {cut_mm:.1f} мм рельефа/номеров{extra}, высота {target_height_mm:.1f} мм).")
+
+
 def create_inner_cavity(outer_obj, wall_mm, bottom_mm, voxel_size_mm):
     """Создаёт внутреннюю полость через OpenVDB SDF с отступом wall_mm и подрезкой дна на bottom_mm."""
     cavity_mesh = outer_obj.data.copy()
@@ -336,26 +418,42 @@ def find_drain_hole_positions(cavity_obj, bottom_mm, hole_diam_mm, num_holes):
     bm.free()
 
     if len(valid_pts) < num_holes:
-        print(f"  [Holes] ВНИМАНИЕ: найдено только {len(valid_pts)} подходящих точек для отверстий {hole_diam_mm} мм!")
-        if not valid_pts:
-            return [(0.0, 0.0, bottom_mm + 5.0)]
-        return valid_pts[:num_holes]
+        print(
+            f"  [WARNING] Не удалось разместить {num_holes} больших отверстия Ø{hole_diam_mm:.1f} мм в дне "
+            f"(найдено точек: {len(valid_pts)}). Шаг больших отверстий пропущен."
+        )
+        return []
 
-    # Выбираем 2 максимально удалённые друг от друга точки (или сбалансированные по центру)
+    if num_holes == 1:
+        # Берём точку ближе к центру
+        best = min(valid_pts, key=lambda p: math.hypot(p[0], p[1]))
+        return [best]
+
+    # Выбираем 2 максимально удалённые друг от друга НЕпересекающиеся точки
+    min_pair_dist = hole_diam_mm + 2.0
     best_pair = None
-    best_score = -1.0
+    best_score = -1e9
     # Для скорости берём до 250 точек равномерно, если точек много
     pts_sub = valid_pts[::max(1, len(valid_pts) // 250)]
     for i in range(len(pts_sub)):
         for j in range(i + 1, len(pts_sub)):
             p1, p2 = pts_sub[i], pts_sub[j]
             dist = math.hypot(p1[0] - p2[0], p1[1] - p2[1])
+            if dist < min_pair_dist:
+                continue
             # Небольшой приоритет симметрии относительно (0, 0)
             mid_dist = math.hypot((p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5)
             score = dist - mid_dist * 0.5
             if score > best_score:
                 best_score = score
                 best_pair = [p1, p2]
+
+    if best_pair is None:
+        print(
+            f"  [WARNING] Не удалось разместить {num_holes} непересекающихся отверстия Ø{hole_diam_mm:.1f} мм в дне. "
+            f"Шаг больших отверстий пропущен."
+        )
+        return []
 
     return best_pair
 
@@ -385,8 +483,10 @@ def create_hole_cylinders(hole_positions, hole_diam_mm, bottom_mm):
     return cyl_objs
 
 
-def create_pocket_drain_channels(cavity_obj, outer_obj, channel_diam_mm, bottom_mm, min_faces=40):
-    """Находит изолированные карманы в полости, удаляет микро-пузыри и пробивает каналы 3-4 мм вниз."""
+def create_pocket_drain_channels(
+    cavity_obj, outer_obj, channel_diam_mm, bottom_mm, min_faces=40, has_bottom_holes=True, max_main_holes=2
+):
+    """Находит изолированные/приподнятые карманы в полости, удаляет микро-пузыри и пробивает дренажные отверстия 3-4 мм строго внутри полости."""
     bm = bmesh.new()
     bm.from_mesh(cavity_obj.data)
     bm.verts.ensure_lookup_table()
@@ -413,7 +513,7 @@ def create_pocket_drain_channels(cavity_obj, outer_obj, channel_diam_mm, bottom_
             comp_faces.update(cv.link_faces)
         components.append((comp_verts, comp_faces))
 
-    if len(components) <= 1:
+    if not components:
         bm.free()
         return []
 
@@ -424,7 +524,8 @@ def create_pocket_drain_channels(cavity_obj, outer_obj, channel_diam_mm, bottom_
             to_delete.extend(comp_verts)
         else:
             z_min = min(v.co.z for v in comp_verts)
-            kept.append((z_min, comp_verts, comp_faces))
+            pts = [v.co.copy() for v in comp_verts]
+            kept.append((z_min, pts, len(comp_faces)))
 
     if to_delete:
         bmesh.ops.delete(bm, geom=to_delete, context='VERTS')
@@ -433,15 +534,19 @@ def create_pocket_drain_channels(cavity_obj, outer_obj, channel_diam_mm, bottom_
         cavity_obj.data.update()
         print(f"  [Pockets] Удалено микро-пузырьков полости: {len(components) - len(kept)}")
 
-    if len(kept) <= 1:
+    if not kept:
         bm.free()
         return []
 
-    # Сортируем по z_min: самая нижняя компонента — главная полость основания
     kept.sort(key=lambda item: item[0])
     base_z_min = kept[0][0]
 
-    # BVH по оставшимся (нижним) компонентам и внешней оболочке
+    # Если больших отверстий в дне не было, дренаж 3-4 мм нужен и самой нижней (основной) полости
+    targets = kept if not has_bottom_holes else kept[1:]
+    if not targets:
+        bm.free()
+        return []
+
     outer_bm = bmesh.new()
     outer_bm.from_mesh(outer_obj.data)
     outer_bvh = BVHTree.FromBMesh(outer_bm)
@@ -450,58 +555,159 @@ def create_pocket_drain_channels(cavity_obj, outer_obj, channel_diam_mm, bottom_
     cavity_bvh = BVHTree.FromBMesh(bm)
     bm.free()
 
+    # Диаметр отверстий держим строго в диапазоне 3-4 мм
+    safe_diam = max(3.0, min(4.0, channel_diam_mm))
+    ring_angles = [a * (2.0 * math.pi / 8.0) for a in range(8)]
+    cardinal_dirs = [
+        Vector((1.0, 0.0, 0.0)),
+        Vector((-1.0, 0.0, 0.0)),
+        Vector((0.0, 1.0, 0.0)),
+        Vector((0.0, -1.0, 0.0)),
+    ]
     channels = []
-    for idx, (z_min, comp_verts, comp_faces) in enumerate(kept[1:], start=1):
-        if z_min <= base_z_min + 0.5:
+
+    for idx, (z_min, comp_pts, _n_faces) in enumerate(targets, start=1):
+        if has_bottom_holes and z_min <= base_z_min + 0.5:
             continue
-        # Нижняя площадка кармана
-        low_pts = [v.co for v in comp_verts if v.co.z <= z_min + 2.0]
-        cx = sum(p.x for p in low_pts) / len(low_pts)
-        cy = sum(p.y for p in low_pts) / len(low_pts)
 
-        # Ищем, на какой глубине снизу находится нижняя полость или дно модели
-        z_top = z_min + 2.5
-        z_bot = -1.0
-        # Проверяем лучом вниз из (cx, cy, z_min - 0.2) до пересечения с полостью ниже
-        probe = Vector((cx, cy, z_min - 0.2))
-        while probe.z > 0.0:
-            loc, norm, f_idx, dist = cavity_bvh.ray_cast(probe, Vector((0.0, 0.0, -1.0)))
-            if loc is None:
-                break
-            # Если попали в нижележащую полость — уходим чуть внутрь неё
-            if loc.z < z_min - 0.5:
-                z_bot = max(bottom_mm + 1.0, loc.z - 2.0)
-                break
-            probe = loc + Vector((0.0, 0.0, -0.05))
+        sample_z = z_min + 1.5
+        low_pts = [p for p in comp_pts if p.z <= z_min + 4.0] or comp_pts
+        x_min = min(p.x for p in low_pts)
+        x_max = max(p.x for p in low_pts)
+        y_min = min(p.y for p in low_pts)
+        y_max = max(p.y for p in low_pts)
 
-        # Подбираем диаметр (3.5 мм или 3.0 мм), чтобы не порвать наружную стенку по пути
-        chosen_diam = channel_diam_mm
-        for cand_d in (channel_diam_mm, 3.0):
-            r = cand_d * 0.5
-            mid_z = (z_min + max(z_bot, 0.5)) * 0.5
-            ok = True
-            for a in range(8):
-                ang = a * (2.0 * math.pi / 8.0)
-                pt = (cx + r * math.cos(ang), cy + r * math.sin(ang), mid_z)
-                if not is_point_inside_bvh(outer_bvh, pt):
-                    ok = False
-                    break
-            if ok:
-                chosen_diam = cand_d
-                break
+        # Ищем все безопасные точки по сетке строго ВНУТРИ самой полости (cavity_bvh)
+        step = 1.5
+        valid_candidates = []
 
-        height = z_top - z_bot
-        z_center = (z_top + z_bot) * 0.5
-        bpy.ops.mesh.primitive_cylinder_add(
-            vertices=32,
-            radius=chosen_diam * 0.5,
-            depth=height,
-            location=(cx, cy, z_center),
-        )
-        cyl = bpy.context.active_object
-        cyl.name = f"PocketChannel_{idx}"
-        channels.append(cyl)
-        print(f"  [Pockets] Изолированный карман #{idx} (Z_min={z_min:.1f} мм): канал ({cx:.1f}, {cy:.1f}) Ø{chosen_diam:.1f} мм, Z=[{z_bot:.1f}..{z_top:.1f}].")
+        for cand_d in (safe_diam, 3.0):
+            r_cav = cand_d * 0.5 + 0.4
+            r_wall = cand_d * 0.5 + 0.2
+            x = x_min + r_cav
+            while x <= x_max - r_cav:
+                y = y_min + r_cav
+                while y <= y_max - r_cav:
+                    # Правило 1: центр и весь круг с запасом обязаны быть СТРОГО внутри полости
+                    if is_point_inside_bvh(cavity_bvh, (x, y, sample_z)) and all(
+                        is_point_inside_bvh(
+                            cavity_bvh,
+                            (x + r_cav * math.cos(a), y + r_cav * math.sin(a), sample_z),
+                        )
+                        for a in ring_angles
+                    ):
+                        # Проверяем высоту потолка полости над точкой
+                        loc_roof, _, _, _ = cavity_bvh.ray_cast(Vector((x, y, sample_z)), Vector((0.0, 0.0, 1.0)))
+                        roof_z = loc_roof.z if loc_roof is not None else (z_min + 10.0)
+                        if roof_z >= z_min + 2.0:
+                            z_top = min(z_min + 3.0, roof_z - 0.5)
+                            # Правило 2: ищем чистый выход вниз (в нижележащую полость или наружу)
+                            z_bot = None
+                            probe = Vector((x, y, z_min - 0.2))
+                            while probe.z > 0.0:
+                                loc, _, _, _ = cavity_bvh.ray_cast(probe, Vector((0.0, 0.0, -1.0)))
+                                if loc is None:
+                                    break
+                                if loc.z < z_min - 0.5:
+                                    z_bot = max(bottom_mm + 1.0, loc.z - 2.0)
+                                    break
+                                probe = loc + Vector((0.0, 0.0, -0.05))
+
+                            if z_bot is None:
+                                loc_out, _, _, _ = outer_bvh.ray_cast(
+                                    Vector((x, y, z_min - 0.05)), Vector((0.0, 0.0, -1.0))
+                                )
+                                if loc_out is not None:
+                                    z_exit = loc_out.z
+                                    if z_exit <= 0.5:
+                                        z_bot = -1.0
+                                    else:
+                                        loc_below, _, _, _ = outer_bvh.ray_cast(
+                                            Vector((x, y, z_exit - 0.2)), Vector((0.0, 0.0, -1.0))
+                                        )
+                                        if loc_below is not None:
+                                            gap = z_exit - loc_below.z
+                                            if gap >= 1.0:
+                                                z_bot = z_exit - min(1.5, gap * 0.5)
+                                        else:
+                                            z_bot = z_exit - 1.5
+
+                            if z_bot is not None:
+                                # Правило 3: на всём проходе через сплошную стенку цилиндр не должен рвать боковую стенку
+                                z_pass_lo = max(z_bot + 0.3, 0.4)
+                                z_pass_hi = max(z_pass_lo, z_min - 0.2)
+                                z_checks = [
+                                    z_pass_lo + (z_pass_hi - z_pass_lo) * frac
+                                    for frac in (0.25, 0.5, 0.75)
+                                ]
+                                wall_ok = True
+                                for zc in z_checks:
+                                    if not all(
+                                        is_point_inside_bvh(
+                                            outer_bvh,
+                                            (x + r_wall * math.cos(a), y + r_wall * math.sin(a), zc),
+                                        )
+                                        for a in ring_angles
+                                    ):
+                                        wall_ok = False
+                                        break
+                                if wall_ok:
+                                    # Оцениваем запас до стенок полости (чтобы целиться ровно в центр самой широкой доли)
+                                    dists = []
+                                    origin = Vector((x, y, sample_z))
+                                    for dvec in cardinal_dirs:
+                                        l_hit, _, _, d_hit = cavity_bvh.ray_cast(origin, dvec)
+                                        dists.append(d_hit if l_hit is not None else 20.0)
+                                    clearance = min(dists)
+                                    valid_candidates.append((clearance, x, y, cand_d, z_bot, z_top))
+                    y += step
+                x += step
+
+            if valid_candidates:
+                break  # нашли точки для предпочтительного диаметра (3.5 мм), на 3.0 мм не снижаемся
+
+        if not valid_candidates:
+            print(
+                f"  [WARNING] Не удалось безопасно разместить дренаж Ø{safe_diam:.1f} мм внутри полости на Z={z_min:.1f} мм — "
+                f"отверстие не пробито, расставьте дренаж вручную в слайсере."
+            )
+            continue
+
+        # Сортируем по максимальному запасу от стенок полости
+        valid_candidates.sort(key=lambda item: item[0], reverse=True)
+        # Для основной полости (когда большие отверстия пропущены) ставим до 2 разнесённых отверстий 3.5 мм, для мелких карманов — 1
+        want_count = max_main_holes if (not has_bottom_holes and idx == 1) else 1
+        selected = [valid_candidates[0]]
+        if want_count > 1:
+            min_sep = selected[0][3] + 5.0
+            best_second = None
+            best_score = -1e9
+            for cand in valid_candidates[1:]:
+                dist = math.hypot(cand[1] - selected[0][1], cand[2] - selected[0][2])
+                if dist >= min_sep:
+                    score = cand[0] * 2.0 + dist * 0.25
+                    if score > best_score:
+                        best_score = score
+                        best_second = cand
+            if best_second is not None:
+                selected.append(best_second)
+
+        for sub_i, (clearance, cx, cy, chosen_diam, z_bot, z_top) in enumerate(selected, start=1):
+            height = z_top - z_bot
+            z_center = (z_top + z_bot) * 0.5
+            bpy.ops.mesh.primitive_cylinder_add(
+                vertices=32,
+                radius=chosen_diam * 0.5,
+                depth=height,
+                location=(cx, cy, z_center),
+            )
+            cyl = bpy.context.active_object
+            cyl.name = f"PocketChannel_{idx}_{sub_i}"
+            channels.append(cyl)
+            print(
+                f"  [Pockets] Дренаж полости #{idx}.{sub_i} (Z_min={z_min:.1f} мм, запас={clearance:.1f} мм): "
+                f"отверстие ({cx:.1f}, {cy:.1f}) Ø{chosen_diam:.1f} мм, Z=[{z_bot:.1f}..{z_top:.1f}]."
+            )
 
     return channels
 
@@ -578,8 +784,9 @@ def process_file(
     # 2. Авто-ориентация (широкое основание вниз)
     auto_orient_base_down(outer_obj, forced_axis=forced_axis)
 
-    # 3. Авто-масштабирование и установка на Z=0
+    # 3. Авто-масштабирование, установка на Z=0 и выравнивание дна (затирание рельефа/номеров)
     auto_scale_and_ground(outer_obj, target_height_mm)
+    flatten_bottom(outer_obj, target_height_mm, cut_mm=0.8)
 
     # 4. Создание внутренней полости
     cavity_obj = create_inner_cavity(
@@ -589,7 +796,7 @@ def process_file(
         SDF_VOXEL_SIZE_MM,
     )
 
-    # 5. Поиск мест и создание отверстий в дне + каналов для карманов
+    # 5. Поиск мест и создание отверстий в дне + каналов 3-4 мм для карманов/приподнятых полостей
     hole_positions = find_drain_hole_positions(
         cavity_obj,
         bottom_mm,
@@ -598,7 +805,12 @@ def process_file(
     )
     hole_cyls = create_hole_cylinders(hole_positions, hole_diam_mm, bottom_mm)
     channel_cyls = create_pocket_drain_channels(
-        cavity_obj, outer_obj, channel_diam_mm, bottom_mm, MIN_POCKET_FACES
+        cavity_obj,
+        outer_obj,
+        channel_diam_mm,
+        bottom_mm,
+        MIN_POCKET_FACES,
+        has_bottom_holes=bool(hole_cyls),
     )
 
     # 6. Булево вычитание полости, каналов и отверстий из внешней модели

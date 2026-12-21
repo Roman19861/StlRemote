@@ -126,6 +126,10 @@ def _run_job_subprocess(job_id: str, job: dict):
                 job["stage"] = "Полая оболочка и отверстия"
             elif "[Финал PrusaSlicer]" in clean_line:
                 job["summary"] = clean_line.replace("[Финал PrusaSlicer]", "").strip()
+            if "[WARNING]" in clean_line:
+                msg = clean_line.split("[WARNING]", 1)[1].strip()
+                if msg and msg not in job["warnings"]:
+                    job["warnings"].append(msg)
 
     rc = proc.wait()
     if rc != 0:
@@ -242,6 +246,7 @@ async def upload_stl(
             "channel_diam": channel_diam,
         },
         "logs": [],
+        "warnings": [],
         "summary": "",
         "result_stl": None,
         "result_size_mb": None,

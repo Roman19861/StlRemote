@@ -534,6 +534,9 @@
         const downloadHtml = j.result_stl
           ? `<a class="btn btn-ok" href="/api/download/${encodeURIComponent(j.result_stl)}">Скачать ${escapeHtml(j.result_stl)} (${j.result_size_mb} МБ)</a>`
           : "";
+        const warnHtml = (j.warnings && j.warnings.length)
+          ? `<div style="color:var(--warn);background:rgba(243,156,18,0.10);border:1px solid rgba(243,156,18,0.35);border-radius:8px;padding:7px 10px;font-size:13px;margin-bottom:8px;">⚠️ ${j.warnings.map(escapeHtml).join("<br>⚠️ ")}</div>`
+          : "";
         const errHtml = j.error ? `<div style="color:var(--err);font-size:13px;margin-bottom:8px;">Ошибка: ${escapeHtml(j.error)}</div>` : "";
         const summaryHtml = j.summary ? `<div class="meta">${escapeHtml(j.summary)}</div>` : "";
         return `
@@ -546,6 +549,7 @@
               </div>
               <div class="meta">Высота: ${p.target_height} мм • Стенка: ${p.wall} мм • Дно: ${p.bottom} мм • Отверстия: Ø${p.hole_diam} мм</div>
               ${summaryHtml}
+              ${warnHtml}
               ${errHtml}
               ${j.logs.length ? `<div class="logs">${escapeHtml(j.logs.slice(-12).join("\n"))}</div>` : ""}
               ${downloadHtml}
