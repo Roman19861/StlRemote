@@ -2,6 +2,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -12,6 +13,8 @@ import uuid
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+
+import pipeline
 
 IS_FROZEN = getattr(sys, "frozen", False)
 BASE_DIR = (
@@ -178,6 +181,15 @@ def _worker_loop():
                     JOBS[job_id]["error"] = str(exc)
                     JOBS[job_id]["finished_at"] = time.time()
         finally:
+            # Удаляем временный загруженный исходник после завершения задачи, чтобы не забивать диск
+            try:
+                src_path = JOBS.get(job_id, {}).get("src_path")
+                if src_path:
+                    src_dir = os.path.dirname(src_path)
+                    if os.path.isdir(src_dir) and os.path.abspath(src_dir).startswith(os.path.abspath(UPLOADS_DIR)):
+                        shutil.rmtree(src_dir, ignore_errors=True)
+            except Exception:
+                pass
             JOB_QUEUE.task_done()
 
 
@@ -189,6 +201,51 @@ def index():
     index_path = os.path.join(STATIC_DIR, "index.html")
     with open(index_path, "r", encoding="utf-8") as f:
         return f.read()
+
+
+@app.get("/api/status")
+def system_status():
+    blender_path = pipeline._find_blender_exe()
+    blender_found = bool(blender_path and os.path.exists(blender_path))
+    blender_ver = ""
+    if blender_found:
+        m = re.search(r"Blender\s+([\d.]+)", blender_path, re.I)
+        blender_ver = m.group(1) if m else "OK"
+    sculta_path = pipeline._find_sculta_exe()
+    return JSONResponse(
+        {
+            "blender_found": blender_found,
+            "blender_version": blender_ver,
+            "blender_path": blender_path if blender_found else "",
+            "sculta_found": bool(sculta_path and os.path.exists(sculta_path)),
+            "prusa_found": os.path.exists(pipeline.PRUSA_EXE),
+            "output_dir": OUTPUT_DIR,
+        }
+    )
+
+
+@app.post("/api/open-output")
+def open_output_folder():
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    try:
+        if sys.platform == "win32":
+            os.startfile(OUTPUT_DIR)
+        else:
+            subprocess.Popen(["xdg-open", OUTPUT_DIR])
+        return JSONResponse({"ok": True, "path": OUTPUT_DIR})
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/jobs/clear")
+def clear_finished_jobs():
+    removed = 0
+    with JOBS_LOCK:
+        to_remove = [jid for jid, j in JOBS.items() if j["status"] in ("done", "error")]
+        for jid in to_remove:
+            del JOBS[jid]
+            removed += 1
+    return JSONResponse({"removed": removed})
 
 
 @app.get("/api/jobs")

@@ -320,6 +320,10 @@
         <h1>SLA STL Prep</h1>
         <div class="subtitle">Масштабирование → ремонт сетки → полая оболочка с утолщённым дном и дренажом</div>
       </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span id="blenderStatus" class="badge queued" style="font-size:12px;">Проверка Blender…</span>
+        <button type="button" id="openOutputBtn" class="btn" style="padding:7px 12px;font-size:13px;background:#222836;border:1px solid var(--card-border);">📂 Папка output</button>
+      </div>
     </header>
 
     <div class="grid">
@@ -374,7 +378,10 @@
       </div>
 
       <div>
-        <div class="queue-summary" id="queueSummary">Очередь пуста</div>
+        <div class="queue-summary" id="queueSummary">
+          <span id="queueSummaryText">Очередь пуста</span>
+          <button type="button" id="clearDoneBtn" style="display:none;padding:4px 10px;border-radius:6px;border:1px solid var(--card-border);background:#1b202b;color:var(--muted);font-size:12px;cursor:pointer;">Очистить завершённые</button>
+        </div>
         <div class="jobs-list" id="jobsList">
           <div class="card empty">Пока нет задач. Загрузите STL слева, чтобы начать обработку.</div>
         </div>
@@ -388,8 +395,68 @@
     const selectedFilesEl = document.getElementById("selectedFiles");
     const submitBtn = document.getElementById("submitBtn");
     const jobsList = document.getElementById("jobsList");
-    const queueSummary = document.getElementById("queueSummary");
+    const queueSummaryText = document.getElementById("queueSummaryText");
+    const clearDoneBtn = document.getElementById("clearDoneBtn");
+    const blenderStatusEl = document.getElementById("blenderStatus");
+    const openOutputBtn = document.getElementById("openOutputBtn");
     let pendingFiles = [];
+
+    // Сохранение и восстановление настроек оператора в localStorage
+    const SETTINGS_KEY = "sla_stl_prep_settings_v1";
+    const SETTING_IDS = ["wall", "bottom", "holeDiam", "channelDiam", "decimateTarget", "autoHeight"];
+    function loadSavedSettings() {
+      try {
+        const raw = localStorage.getItem(SETTINGS_KEY);
+        if (!raw) return;
+        const data = JSON.parse(raw);
+        for (const id of SETTING_IDS) {
+          const el = document.getElementById(id);
+          if (!el || !(id in data)) continue;
+          if (el.type === "checkbox") el.checked = Boolean(data[id]);
+          else el.value = data[id];
+        }
+      } catch (_) {}
+    }
+    function saveSettings() {
+      try {
+        const data = {};
+        for (const id of SETTING_IDS) {
+          const el = document.getElementById(id);
+          if (!el) continue;
+          data[id] = el.type === "checkbox" ? el.checked : el.value;
+        }
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(data));
+      } catch (_) {}
+    }
+    loadSavedSettings();
+    for (const id of SETTING_IDS) {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("change", saveSettings);
+    }
+
+    async function checkSystemStatus() {
+      try {
+        const r = await fetch("/api/status");
+        const st = await r.json();
+        if (st.blender_found) {
+          blenderStatusEl.className = "badge done";
+          blenderStatusEl.textContent = `Blender ${st.blender_version} ✓`;
+          blenderStatusEl.title = st.blender_path;
+        } else {
+          blenderStatusEl.className = "badge error";
+          blenderStatusEl.innerHTML = `Blender не найден — <a href="https://www.blender.org/download/" target="_blank" style="color:inherit;text-decoration:underline;">скачать</a>`;
+        }
+        if (st.output_dir) openOutputBtn.title = st.output_dir;
+      } catch (_) {}
+    }
+    openOutputBtn.addEventListener("click", async () => {
+      await fetch("/api/open-output", { method: "POST" });
+    });
+    clearDoneBtn.addEventListener("click", async () => {
+      await fetch("/api/jobs/clear", { method: "POST" });
+      await refreshJobs();
+    });
+    checkSystemStatus();
 
     function detectHeightFromName(name, fallback) {
       const mCm = name.match(/(\d+(?:[.,]\d+)?)\s*(?:см|cm)\b/i);
@@ -547,9 +614,10 @@
       const cntQueue = jobs.filter(j => j.status === "queued").length;
       const cntDone = jobs.filter(j => j.status === "done").length;
       const cntErr = jobs.filter(j => j.status === "error").length;
-      queueSummary.innerHTML = jobs.length
-        ? `<span><strong>Всего:</strong> ${jobs.length} • <strong>В работе:</strong> ${cntProc} • <strong>В очереди:</strong> ${cntQueue} • <strong>Готово:</strong> ${cntDone}${cntErr ? ` • <strong>Ошибок:</strong> ${cntErr}` : ""}</span>`
+      queueSummaryText.innerHTML = jobs.length
+        ? `<strong>Всего:</strong> ${jobs.length} • <strong>В работе:</strong> ${cntProc} • <strong>В очереди:</strong> ${cntQueue} • <strong>Готово:</strong> ${cntDone}${cntErr ? ` • <strong>Ошибок:</strong> ${cntErr}` : ""}`
         : "Очередь пуста";
+      clearDoneBtn.style.display = (cntDone + cntErr) > 0 ? "inline-block" : "none";
       if (!jobs.length) {
         jobsList.innerHTML = '<div class="card empty">Пока нет задач. Загрузите STL слева, чтобы начать обработку.</div>';
         return;

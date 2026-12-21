@@ -85,7 +85,7 @@ def main():
     _wait_for_server(port, timeout=10.0)
 
     local_ip = server.get_local_ip()
-    title = f"SLA STL Prep v1.2.0 — Подготовка моделей к SLA-печати (LAN: http://{local_ip}:{port})"
+    title = f"SLA STL Prep v1.3.0 — Подготовка моделей к SLA-печати (LAN: http://{local_ip}:{port})"
 
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.create_window(
