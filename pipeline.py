@@ -20,9 +20,62 @@ VLM_MODEL = "qwen3-vl:8b"
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 PREVIEW_SIZE_PX = 512
 
-BLENDER_EXE = r"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe"
+import glob
+
+NO_WINDOW_FLAGS = (
+    subprocess.CREATE_NO_WINDOW
+    if sys.platform == "win32" and getattr(sys, "frozen", False)
+    else 0
+)
+
+
+def _get_resource_dir():
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return sys._MEIPASS
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _blender_version_key(path):
+    m = re.search(r"Blender\s+(\d+(?:\.\d+)*)", path, re.I)
+    if not m:
+        return (0,)
+    return tuple(int(p) for p in m.group(1).split("."))
+
+
+def _find_blender_exe():
+    env_path = os.environ.get("BLENDER_EXE")
+    if env_path and os.path.exists(env_path):
+        return env_path
+    patterns = [
+        r"C:\Program Files\Blender Foundation\Blender *\blender.exe",
+        r"C:\Program Files (x86)\Blender Foundation\Blender *\blender.exe",
+    ]
+    candidates = []
+    for pat in patterns:
+        candidates.extend(glob.glob(pat))
+    if candidates:
+        candidates.sort(key=_blender_version_key, reverse=True)
+        return candidates[0]
+    found = shutil.which("blender")
+    return found or r"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe"
+
+
+def _find_sculta_exe():
+    res_dir = _get_resource_dir()
+    bundled = [
+        os.path.join(res_dir, "bin", "sculta.exe"),
+        os.path.join(os.path.dirname(sys.executable), "bin", "sculta.exe"),
+        os.path.expandvars(r"%LOCALAPPDATA%\Programs\sculta\sculta.exe"),
+    ]
+    for p in bundled:
+        if p and os.path.exists(p):
+            return p
+    return shutil.which("sculta") or bundled[-1]
+
+
+BLENDER_EXE = _find_blender_exe()
 PRUSA_EXE = r"C:\Program Files\Prusa3D\PrusaSlicer\prusa-slicer-console.exe"
-SCULTA_EXE = os.path.expandvars(r"%LOCALAPPDATA%\Programs\sculta\sculta.exe")
+SCULTA_EXE = _find_sculta_exe()
 
 
 def run_prusa_info(stl_path):
@@ -34,6 +87,7 @@ def run_prusa_info(stl_path):
         text=True,
         encoding="utf-8",
         errors="replace",
+        creationflags=NO_WINDOW_FLAGS,
     )
     return res.stdout.strip()
 
@@ -93,6 +147,7 @@ def inspect_and_render_sculta(preview_stl, preview_png, work_dir):
         text=True,
         encoding="utf-8",
         errors="replace",
+        creationflags=NO_WINDOW_FLAGS,
     )
     pipe = f'm = load("{preview_stl.replace(os.sep, "/")}")\n'
     rnd = subprocess.run(
@@ -117,6 +172,7 @@ def inspect_and_render_sculta(preview_stl, preview_png, work_dir):
         text=True,
         encoding="utf-8",
         errors="replace",
+        creationflags=NO_WINDOW_FLAGS,
     )
     if rnd.returncode == 0 and os.path.exists(preview_png):
         print(f"  [3/5 Sculta] Рендер {os.path.basename(preview_png)} готов ({time.time() - t0:.2f} с)")
@@ -176,9 +232,15 @@ def run_blender_hollow(
     channel_diam_mm=3.5,
 ):
     t0 = time.time()
-    script_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "process_stl.py")
+    blender_exe = _find_blender_exe()
+    if not os.path.exists(blender_exe):
+        raise RuntimeError(
+            "Blender не найден! Установите бесплатный Blender (4.x / 5.x) с https://www.blender.org/download/ "
+            "и повторите попытку."
+        )
+    script_path = os.path.join(_get_resource_dir(), "process_stl.py")
     cmd = [
-        BLENDER_EXE,
+        blender_exe,
         "--background",
         "--python",
         script_path,
@@ -203,7 +265,14 @@ def run_blender_hollow(
         "--channel-diam",
         str(channel_diam_mm),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=NO_WINDOW_FLAGS,
+    )
     for line in res.stdout.splitlines():
         if line.strip().startswith("[") or "Обработка:" in line or "Saved" in line or "Result" in line:
             print("   ", line.strip())

@@ -13,14 +13,25 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
-OUTPUT_DIR = os.path.join(BASE_DIR, "output")
+IS_FROZEN = getattr(sys, "frozen", False)
+BASE_DIR = (
+    sys._MEIPASS
+    if IS_FROZEN and hasattr(sys, "_MEIPASS")
+    else os.path.dirname(os.path.abspath(__file__))
+)
+DATA_DIR = (
+    os.path.join(os.path.expanduser("~"), "Documents", "SLA_STL_Prep")
+    if IS_FROZEN
+    else BASE_DIR
+)
+UPLOADS_DIR = os.path.join(DATA_DIR, "uploads")
+OUTPUT_DIR = os.path.join(DATA_DIR, "output")
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-os.makedirs(STATIC_DIR, exist_ok=True)
+if not IS_FROZEN:
+    os.makedirs(STATIC_DIR, exist_ok=True)
 
 app = FastAPI(title="SLA STL Prep — Подготовка моделей к фотополимерной печати")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -65,7 +76,7 @@ def _run_job_subprocess(job_id: str, job: dict):
     payload = json.dumps(
         {
             "src_path": src_path,
-            "workspace": BASE_DIR,
+            "workspace": DATA_DIR,
             "output_dir": OUTPUT_DIR,
             "target_height": params["target_height"],
             "wall": params["wall"],
@@ -78,14 +89,24 @@ def _run_job_subprocess(job_id: str, job: dict):
         ensure_ascii=False,
     )
 
+    if IS_FROZEN:
+        cmd = [sys.executable, "--run-job", payload]
+    else:
+        cmd = [sys.executable, "-u", "-c", runner_code, payload]
+
+    creationflags = (
+        subprocess.CREATE_NO_WINDOW if sys.platform == "win32" and IS_FROZEN else 0
+    )
+
     proc = subprocess.Popen(
-        [sys.executable, "-u", "-c", runner_code, payload],
-        cwd=BASE_DIR,
+        cmd,
+        cwd=DATA_DIR,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         encoding="utf-8",
         errors="replace",
+        creationflags=creationflags,
     )
 
     assert proc.stdout is not None
