@@ -28,6 +28,7 @@ def _run_job_mode(payload_json: str) -> int:
         channel_diam_mm=p["channel_diam"],
         work_subdir=p["work_subdir"],
         part_number=p.get("part_number", ""),
+        decimate_target=p.get("decimate_target", 0),
     )
     sys.stdout.flush()
     return 0

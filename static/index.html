@@ -361,6 +361,15 @@
           </div>
         </div>
 
+        <div class="field">
+          <label for="decimateTarget">Оптимизация полигонов (суффикс _opt...)</label>
+          <select id="decimateTarget" style="width:100%;padding:9px 11px;border-radius:8px;border:1px solid var(--card-border);background:#0f1115;color:var(--text);font-size:14px;">
+            <option value="0">Без сжатия (оригинал)</option>
+            <option value="500000" selected>Баланс — до 500k граней (без потери деталей, _opt500k)</option>
+            <option value="250000">Компакт — до 250k граней (быстрая нарезка, _opt250k)</option>
+          </select>
+        </div>
+
         <button class="btn btn-full" id="submitBtn" disabled>Отправить в обработку</button>
       </div>
 
@@ -520,6 +529,7 @@
         fd.append("num_holes", "2");
         fd.append("channel_diam", document.getElementById("channelDiam").value);
         fd.append("part_number", (item.partNumber || "").trim());
+        fd.append("decimate_target", document.getElementById("decimateTarget").value);
         await fetch("/api/upload", { method: "POST", body: fd });
         await refreshJobs();
       }
@@ -566,7 +576,7 @@
                 <div class="job-title">${escapeHtml(j.filename)}</div>
                 <span class="badge ${j.status}">${escapeHtml(j.stage)}${duration}</span>
               </div>
-              <div class="meta">Высота: ${p.target_height} мм • Стенка: ${p.wall} мм • Дно: ${p.bottom} мм • Отверстия: Ø${p.hole_diam} мм${p.part_number ? ` • Номер: ${escapeHtml(p.part_number)}` : ""}</div>
+              <div class="meta">Высота: ${p.target_height} мм • Стенка: ${p.wall} мм • Дно: ${p.bottom} мм • Отверстия: Ø${p.hole_diam} мм${p.part_number ? ` • Номер: ${escapeHtml(p.part_number)}` : ""}${p.decimate_target ? ` • Сжатие: ${Math.round(p.decimate_target / 1000)}k` : ""}</div>
               ${summaryHtml}
               ${warnHtml}
               ${errHtml}

@@ -92,8 +92,8 @@ def run_prusa_info(stl_path):
     return res.stdout.strip()
 
 
-def prescale_and_repair(src_stl, repaired_stl, preview_stl, target_height_mm):
-    """Сначала масштабирует модель до ~target_height_mm, затем ремонтирует сетку и делает превью."""
+def prescale_and_repair(src_stl, repaired_stl, preview_stl, target_height_mm, decimate_target=0):
+    """Сначала масштабирует модель до ~target_height_mm, затем ремонтирует сетку, опционально сжимает и делает превью."""
     t0 = time.time()
     ms = pymeshlab.MeshSet()
     ms.load_new_mesh(src_stl)
@@ -121,8 +121,29 @@ def prescale_and_repair(src_stl, repaired_stl, preview_stl, target_height_mm):
     ms.meshing_repair_non_manifold_vertices()
     ms.meshing_close_holes(maxholesize=100)
     ms.meshing_re_orient_faces_coherently()
+    faces_after_repair = ms.current_mesh().face_number()
+    print(f"  [2/5 Ремонт PyMeshLab] Граней: {faces_after_repair:,} ({time.time() - t0:.1f} с)")
+
+    if decimate_target and decimate_target > 0 and faces_after_repair > decimate_target:
+        t_dec = time.time()
+        ms.set_selection_none()
+        ms.meshing_decimation_quadric_edge_collapse(
+            targetfacenum=int(decimate_target),
+            qualitythr=0.3,
+            preserveboundary=True,
+            preservenormal=False,
+            preservetopology=True,
+            optimalplacement=True,
+        )
+        ms.meshing_repair_non_manifold_edges()
+        ms.meshing_repair_non_manifold_vertices()
+        ms.meshing_re_orient_faces_coherently()
+        print(
+            f"  [2/5 Умное сжатие] {faces_after_repair:,} -> {ms.current_mesh().face_number():,} граней "
+            f"({time.time() - t_dec:.1f} с)"
+        )
+
     ms.save_current_mesh(repaired_stl)
-    print(f"  [2/5 Ремонт PyMeshLab] Граней: {ms.current_mesh().face_number():,} ({time.time() - t0:.1f} с)")
 
     # Лёгкая копия (< 200k граней и < 32 МБ) для sculta
     if ms.current_mesh().face_number() > 150_000:
@@ -310,6 +331,7 @@ def process_one(
     channel_diam_mm=3.5,
     work_subdir="_work",
     part_number="",
+    decimate_target=0,
 ):
     t_start = time.time()
     fname = os.path.basename(src_stl)
@@ -318,15 +340,17 @@ def process_one(
     os.makedirs(work_dir, exist_ok=True)
     os.makedirs(output_dir, exist_ok=True)
 
+    opt_suffix = f"_opt{int(decimate_target) // 1000}k" if decimate_target and int(decimate_target) > 0 else ""
     repaired_stl = os.path.join(work_dir, "model_repaired.stl")
     preview_stl = os.path.join(work_dir, "model_preview.stl")
     preview_png = os.path.join(output_dir, f"{base_name}_preview.png")
-    out_hollow_stl = os.path.join(output_dir, f"{base_name}_hollow.stl")
+    out_hollow_stl = os.path.join(output_dir, f"{base_name}_hollow{opt_suffix}.stl")
 
     print("=" * 70)
-    print(f"ЗАДАЧА: {fname} (цель: высота={target_height_mm:.1f} мм, стенка={wall_mm} мм, дно={bottom_mm} мм)")
+    opt_info = f", сжатие={int(decimate_target) // 1000}k" if opt_suffix else ""
+    print(f"ЗАДАЧА: {fname} (цель: высота={target_height_mm:.1f} мм, стенка={wall_mm} мм, дно={bottom_mm} мм{opt_info})")
 
-    prescale_and_repair(src_stl, repaired_stl, preview_stl, target_height_mm)
+    prescale_and_repair(src_stl, repaired_stl, preview_stl, target_height_mm, decimate_target=decimate_target)
 
     info_mid = run_prusa_info(repaired_stl)
     if info_mid:
