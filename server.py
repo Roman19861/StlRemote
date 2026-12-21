@@ -70,7 +70,8 @@ def _run_job_subprocess(job_id: str, job: dict):
         "hole_diam_mm=p['hole_diam'], "
         "num_holes=p['num_holes'], "
         "channel_diam_mm=p['channel_diam'], "
-        "work_subdir=p['work_subdir']"
+        "work_subdir=p['work_subdir'], "
+        "part_number=p.get('part_number', '')"
         ")"
     )
     payload = json.dumps(
@@ -84,6 +85,7 @@ def _run_job_subprocess(job_id: str, job: dict):
             "hole_diam": params["hole_diam"],
             "num_holes": params["num_holes"],
             "channel_diam": params["channel_diam"],
+            "part_number": params.get("part_number", ""),
             "work_subdir": work_subdir,
         },
         ensure_ascii=False,
@@ -203,6 +205,7 @@ async def upload_stl(
     hole_diam: float = Form(10.0),
     num_holes: int = Form(2),
     channel_diam: float = Form(3.5),
+    part_number: str = Form(""),
 ):
     if not file.filename or not file.filename.lower().endswith(".stl"):
         raise HTTPException(status_code=400, detail="Поддерживаются только файлы .stl")
@@ -244,6 +247,7 @@ async def upload_stl(
             "hole_diam": hole_diam,
             "num_holes": num_holes,
             "channel_diam": channel_diam,
+            "part_number": part_number.strip(),
         },
         "logs": [],
         "warnings": [],

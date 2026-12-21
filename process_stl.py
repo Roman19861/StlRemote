@@ -340,26 +340,27 @@ def create_inner_cavity(outer_obj, wall_mm, bottom_mm, voxel_size_mm):
     bpy.context.view_layer.objects.active = cavity_obj
     bpy.ops.object.modifier_apply(modifier="HollowSDF")
 
-    # Подрезаем полость снизу на уровне Z = bottom_mm, чтобы толщина дна была ровно bottom_mm
-    bm = bmesh.new()
-    bm.from_mesh(cavity_obj.data)
-    geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
-    res = bmesh.ops.bisect_plane(
-        bm,
-        geom=geom,
-        plane_co=(0.0, 0.0, bottom_mm),
-        plane_no=(0.0, 0.0, 1.0),
-        clear_inner=True,
-        clear_outer=False,
-    )
-    # Заполняем срез снизу
-    cut_edges = [e for e in res['geom_cut'] if isinstance(e, bmesh.types.BMEdge)]
-    if cut_edges:
-        bmesh.ops.holes_fill(bm, edges=cut_edges, sides=0)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bm.to_mesh(cavity_obj.data)
-    cavity_obj.data.update()
-    bm.free()
+    # Подрезаем полость снизу на уровне Z = bottom_mm плоским кубом через MANIFOLD,
+    # чтобы дно полости гарантированно оставалось на 100% замкнутым (nm_edges = 0)
+    coords = [v.co for v in cavity_obj.data.vertices]
+    if coords:
+        z_min_c = min(c.z for c in coords)
+        if z_min_c < bottom_mm:
+            span = max(
+                max(abs(c.x) for c in coords),
+                max(abs(c.y) for c in coords),
+                50.0,
+            ) * 2.5
+            cut_h = (bottom_mm - z_min_c) + 20.0
+            bpy.ops.mesh.primitive_cube_add(
+                size=1.0,
+                location=(0.0, 0.0, bottom_mm - cut_h * 0.5),
+            )
+            cutter = bpy.context.active_object
+            cutter.scale = (span, span, cut_h)
+            bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+            apply_boolean_difference(cavity_obj, cutter, "CutCavityBottom")
+            bpy.data.objects.remove(cutter, do_unlink=True)
 
     print(f"  [Cavity] Полость создана (стенка {wall_mm} мм, дно {bottom_mm} мм, граней: {len(cavity_obj.data.polygons):,}).")
     return cavity_obj
@@ -408,10 +409,15 @@ def find_drain_hole_positions(cavity_obj, bottom_mm, hole_diam_mm, num_holes):
         while y <= y_max - margin:
             if is_point_inside_bvh(bvh, (x, y, sample_z)):
                 if all(is_point_inside_bvh(bvh, (x + dx, y + dy, sample_z)) for dx, dy in ring_offsets):
-                    # Узнаём высоту потолка полости над этой точкой
-                    loc, _, _, _ = bvh.ray_cast(Vector((x, y, sample_z)), Vector((0, 0, 1)))
-                    roof_z = loc.z if loc is not None else (bottom_mm + 10.0)
-                    valid_pts.append((x, y, roof_z))
+                    # Узнаём МИНИМАЛЬНУЮ высоту потолка полости над центром и всеми 8 точками по краю отверстия,
+                    # чтобы цилиндр гарантированно не пробил верхнюю крышку подставки
+                    roof_zs = []
+                    for dx, dy in [(0.0, 0.0)] + ring_offsets:
+                        loc, _, _, _ = bvh.ray_cast(Vector((x + dx, y + dy, sample_z)), Vector((0, 0, 1)))
+                        roof_zs.append(loc.z if loc is not None else (bottom_mm + 10.0))
+                    min_roof_z = min(roof_zs)
+                    if min_roof_z >= bottom_mm + 2.0:
+                        valid_pts.append((x, y, min_roof_z))
             y += step
         x += step
 
@@ -464,8 +470,8 @@ def create_hole_cylinders(hole_positions, hole_diam_mm, bottom_mm):
     cyl_objs = []
     for idx, (hx, hy, roof_z) in enumerate(hole_positions):
         z_bottom = -1.0
-        # Заходим внутрь полости минимум на 2 мм выше дна, но не пробиваем потолок полости
-        z_top = min(bottom_mm + 6.0, max(bottom_mm + 2.0, roof_z - 0.5))
+        # Всегда режем на 1.0 мм выше указанной толщины дна (строго ниже потолка полости)
+        z_top = min(bottom_mm + 1.0, max(bottom_mm + 0.5, roof_z - 0.5))
         height = z_top - z_bottom
         z_center = (z_bottom + z_top) * 0.5
 
@@ -712,6 +718,191 @@ def create_pocket_drain_channels(
     return channels
 
 
+def engrave_bottom_label(
+    outer_obj, text, text_height_mm=3.0, depth_mm=2.0, avoid_holes=None
+):
+    """Гравирует номер детали шрифтом Arial на плоском дне (высота 5 мм, глубина 2 мм), обходя отверстия и края."""
+    label = (text or "").strip()
+    if not label:
+        return
+
+    avoid_holes = avoid_holes or []
+
+    # 1. Создаём текстовую кривую с шрифтом Arial
+    font_curve = bpy.data.curves.new(name="PartLabelCurve", type='FONT')
+    font_curve.body = label
+    font_curve.align_x = 'CENTER'
+    font_curve.align_y = 'CENTER'
+    font_curve.resolution_u = 6
+    font_curve.fill_mode = 'FRONT'
+
+    arial_candidates = [
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\ARIAL.TTF",
+        r"C:\Windows\Fonts\arialbd.ttf",
+    ]
+    for fp in arial_candidates:
+        if os.path.exists(fp):
+            try:
+                font_curve.font = bpy.data.fonts.load(fp, check_existing=True)
+                break
+            except Exception:
+                pass
+
+    text_obj = bpy.data.objects.new("PartLabelObj", font_curve)
+    bpy.context.collection.objects.link(text_obj)
+
+    bpy.ops.object.select_all(action='DESELECT')
+    text_obj.select_set(True)
+    bpy.context.view_layer.objects.active = text_obj
+    bpy.ops.object.convert(target='MESH')
+    text_obj = bpy.context.active_object
+
+    coords = [v.co for v in text_obj.data.vertices]
+    if not coords:
+        bpy.data.objects.remove(text_obj, do_unlink=True)
+        return
+
+    y_min = min(c.y for c in coords)
+    y_max = max(c.y for c in coords)
+    cur_h = y_max - y_min
+    if cur_h <= 1e-6:
+        bpy.data.objects.remove(text_obj, do_unlink=True)
+        return
+
+    # Масштабируем точно до высоты text_height_mm (5.0 мм)
+    scale = text_height_mm / cur_h
+    text_obj.data.transform(Matrix.Scale(scale, 4))
+
+    # Центрируем в (0, 0, 0) и поворачиваем на 180° вокруг X, чтобы текст читался правильно при взгляде на дно снизу
+    coords = [v.co for v in text_obj.data.vertices]
+    cx0 = (min(c.x for c in coords) + max(c.x for c in coords)) * 0.5
+    cy0 = (min(c.y for c in coords) + max(c.y for c in coords)) * 0.5
+    cz0 = (min(c.z for c in coords) + max(c.z for c in coords)) * 0.5
+    text_obj.data.transform(Matrix.Translation(Vector((-cx0, -cy0, -cz0))))
+    text_obj.data.transform(Matrix.Rotation(math.pi, 4, 'X'))
+    text_obj.data.update()
+
+    # Делаем замкнутый manifold-объём от Z=-0.5 до Z=+depth_mm
+    bm = bmesh.new()
+    bm.from_mesh(text_obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-4)
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    for v in bm.verts:
+        v.co.z = -0.5
+    ext = bmesh.ops.extrude_face_region(bm, geom=bm.faces[:])
+    ext_verts = [g for g in ext["geom"] if isinstance(g, bmesh.types.BMVert)]
+    bmesh.ops.translate(bm, verts=ext_verts, vec=Vector((0.0, 0.0, depth_mm + 0.5)))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(text_obj.data)
+    text_obj.data.update()
+    bm.free()
+
+    coords = [v.co for v in text_obj.data.vertices]
+    tw = max(c.x for c in coords) - min(c.x for c in coords)
+    th = max(c.y for c in coords) - min(c.y for c in coords)
+
+    # 2. Ищем свободное место на плоском дне (обходя дренажные отверстия и края подставки)
+    outer_bm = bmesh.new()
+    outer_bm.from_mesh(outer_obj.data)
+    outer_bvh = BVHTree.FromBMesh(outer_bm)
+    base_pts = [v.co for v in outer_bm.verts if v.co.z <= 0.25]
+    if not base_pts:
+        base_pts = [v.co for v in outer_bm.verts]
+    bx_min = min(p.x for p in base_pts)
+    bx_max = max(p.x for p in base_pts)
+    by_min = min(p.y for p in base_pts)
+    by_max = max(p.y for p in base_pts)
+    bcx = (bx_min + bx_max) * 0.5
+    bcy = (by_min + by_max) * 0.5
+    outer_bm.free()
+
+    half_w = tw * 0.5 + 1.2
+    half_h = th * 0.5 + 1.2
+
+    # Точки проверки по периметру и центру прямоугольника текста
+    sample_rel = [
+        (0.0, 0.0),
+        (-half_w, -half_h), (half_w, -half_h), (-half_w, half_h), (half_w, half_h),
+        (0.0, -half_h), (0.0, half_h), (-half_w, 0.0), (half_w, 0.0),
+    ]
+
+    candidates = []
+    step = 2.0
+    x = bx_min + half_w
+    while x <= bx_max - half_w:
+        y = by_min + half_h
+        while y <= by_max - half_h:
+            candidates.append((math.hypot(x - bcx, y - bcy), x, y))
+            y += step
+        x += step
+    candidates.sort(key=lambda item: item[0])
+
+    z_check_hi = max(0.6, depth_mm - 0.1)
+    chosen_xy = None
+    for _, tx, ty in candidates:
+        # Проверяем, что прямоугольник текста не пересекает дренажные отверстия (+запас 1.5 мм)
+        hole_conflict = False
+        for hx, hy, hr in avoid_holes:
+            dx = max(abs(hx - tx) - (tw * 0.5), 0.0)
+            dy = max(abs(hy - ty) - (th * 0.5), 0.0)
+            if math.hypot(dx, dy) < hr + 1.5:
+                hole_conflict = True
+                break
+        if hole_conflict:
+            continue
+
+        # Проверяем, что весь прямоугольник текста лежит внутри сплошного дна на глубине [0.4..depth_mm]
+        if all(
+            is_point_inside_bvh(outer_bvh, (tx + rx, ty + ry, 0.4))
+            and is_point_inside_bvh(outer_bvh, (tx + rx, ty + ry, z_check_hi))
+            for rx, ry in sample_rel
+        ):
+            chosen_xy = (tx, ty)
+            break
+
+    if chosen_xy is None:
+        print(
+            f"  [WARNING] Не удалось разместить гравировку '{label}' ({text_height_mm:.0f} мм / {depth_mm:.0f} мм) на дне — "
+            f"недостаточно свободного места без пересечения отверстий или краёв."
+        )
+        bpy.data.objects.remove(text_obj, do_unlink=True)
+        return
+
+    tx, ty = chosen_xy
+    text_obj.data.transform(Matrix.Translation(Vector((tx, ty, 0.0))))
+    text_obj.data.update()
+    apply_boolean_difference(outer_obj, text_obj, "BoolLabel")
+    bpy.data.objects.remove(text_obj, do_unlink=True)
+    print(
+        f"  [Label] Гравировка '{label}' на дне в ({tx:.1f}, {ty:.1f}), "
+        f"размер {tw:.1f}x{th:.1f} мм, глубина {depth_mm:.1f} мм."
+    )
+
+
+def apply_boolean_union(target_obj, other_obj, name="BoolUnion", solver='MANIFOLD'):
+    other_z_min = min((other_obj.matrix_world @ Vector(b)).z for b in other_obj.bound_box)
+    before_z_min = min(v.co.z for v in target_obj.data.vertices)
+    faces_before = len(target_obj.data.polygons)
+    mod = target_obj.modifiers.new(name, 'BOOLEAN')
+    mod.operation = 'UNION'
+    mod.object = other_obj
+    mod.solver = solver
+    bpy.context.view_layer.objects.active = target_obj
+    bpy.ops.object.modifier_apply(modifier=name)
+    faces_after = len(target_obj.data.polygons)
+    after_z_min = min(v.co.z for v in target_obj.data.vertices)
+    # Если MANIFOLD не присоединил цилиндр (число граней не выросло или нижняя граница не дошла до other_z_min) — повторяем через EXACT
+    if solver == 'MANIFOLD' and (faces_after == faces_before or (other_z_min < before_z_min - 0.5 and after_z_min > other_z_min + 0.5)):
+        print(f"  [Boolean] MANIFOLD UNION не применился к {name}, переключаюсь на EXACT...")
+        mod = target_obj.modifiers.new(name + "_Exact", 'BOOLEAN')
+        mod.operation = 'UNION'
+        mod.object = other_obj
+        mod.solver = 'EXACT'
+        bpy.context.view_layer.objects.active = target_obj
+        bpy.ops.object.modifier_apply(modifier=name + "_Exact")
+
+
 def apply_boolean_difference(target_obj, cutter_obj, name="BoolDiff", solver='MANIFOLD'):
     faces_before = len(target_obj.data.polygons)
     mod = target_obj.modifiers.new(name, 'BOOLEAN')
@@ -753,6 +944,7 @@ def process_file(
     hole_diam_mm=HOLE_DIAMETER_MM,
     num_holes=NUM_HOLES,
     channel_diam_mm=CHANNEL_DIAMETER_MM,
+    part_number="",
 ):
     t0 = time.time()
     fname = os.path.basename(filepath)
@@ -813,13 +1005,32 @@ def process_file(
         has_bottom_holes=bool(hole_cyls),
     )
 
-    # 6. Булево вычитание полости, каналов и отверстий из внешней модели
+    # Запоминаем координаты и радиусы всех отверстий в дне, чтобы гравировка их обошла
+    avoid_holes = []
+    for cyl in hole_cyls + channel_cyls:
+        bb_z_min = min((cyl.matrix_world @ Vector(b)).z for b in cyl.bound_box)
+        if bb_z_min <= 0.5:
+            avoid_holes.append((cyl.location.x, cyl.location.y, max(cyl.dimensions.x, cyl.dimensions.y) * 0.5))
+
+    # 6. Гравировка номера детали на плоском дне ДО булевых операций полости (пока меш 100% manifold)
+    if part_number:
+        engrave_bottom_label(
+            outer_obj,
+            part_number,
+            text_height_mm=3.0,
+            depth_mm=2.0,
+            avoid_holes=avoid_holes,
+        )
+
+    # 7. Объединяем полость со всеми дренажными цилиндрами в ОДИН чистый manifold-резак
+    # (чтобы внутри полости гарантированно не оставалось "крышечек" цилиндров с нулевой стенкой)
+    for idx, cyl in enumerate(hole_cyls + channel_cyls):
+        apply_boolean_union(cavity_obj, cyl, f"UnionHole_{idx+1}")
+        bpy.data.objects.remove(cyl, do_unlink=True)
+
+    # 8. Одно чистое булево вычитание объединённой полости+отверстий из внешней модели
     apply_boolean_difference(outer_obj, cavity_obj, "BoolCavity")
     bpy.data.objects.remove(cavity_obj, do_unlink=True)
-
-    for idx, cyl in enumerate(hole_cyls + channel_cyls):
-        apply_boolean_difference(outer_obj, cyl, f"BoolHole_{idx+1}")
-        bpy.data.objects.remove(cyl, do_unlink=True)
 
     # 7. Финальная проверка целостности
     bm = bmesh.new()
@@ -850,6 +1061,7 @@ def _parse_cli_args():
     parser.add_argument("--hole-diam", type=float, default=HOLE_DIAMETER_MM)
     parser.add_argument("--num-holes", type=int, default=NUM_HOLES)
     parser.add_argument("--channel-diam", type=float, default=CHANNEL_DIAMETER_MM)
+    parser.add_argument("--part-number", type=str, default="")
     return parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
 
 
@@ -869,6 +1081,7 @@ def main():
             hole_diam_mm=args.hole_diam,
             num_holes=args.num_holes,
             channel_diam_mm=args.channel_diam,
+            part_number=args.part_number,
         )
         return
 

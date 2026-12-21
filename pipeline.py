@@ -230,6 +230,7 @@ def run_blender_hollow(
     hole_diam_mm=10.0,
     num_holes=2,
     channel_diam_mm=3.5,
+    part_number="",
 ):
     t0 = time.time()
     blender_exe = _find_blender_exe()
@@ -267,6 +268,8 @@ def run_blender_hollow(
         "--channel-diam",
         str(channel_diam_mm),
     ]
+    if part_number:
+        cmd.extend(["--part-number", str(part_number)])
     res = subprocess.run(
         cmd,
         capture_output=True,
@@ -306,6 +309,7 @@ def process_one(
     num_holes=2,
     channel_diam_mm=3.5,
     work_subdir="_work",
+    part_number="",
 ):
     t_start = time.time()
     fname = os.path.basename(src_stl)
@@ -346,6 +350,7 @@ def process_one(
         hole_diam_mm=hole_diam_mm,
         num_holes=num_holes,
         channel_diam_mm=channel_diam_mm,
+        part_number=part_number,
     )
 
     info_end = run_prusa_info(out_hollow_stl)

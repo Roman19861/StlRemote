@@ -1,5 +1,5 @@
 #define MyAppName "SLA STL Prep"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "SLA STL Prep"
 #define MyAppExeName "SLA_STL_Prep.exe"
 
@@ -12,7 +12,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=release
-OutputBaseFilename=SLA_STL_Prep_Setup
+OutputBaseFilename=SLA_STL_Prep_Setup_v{#MyAppVersion}
 Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern

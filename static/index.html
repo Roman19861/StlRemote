@@ -334,10 +334,6 @@
           <div class="file-list-empty">Файлы не выбраны</div>
         </div>
 
-        <div class="field">
-          <label for="targetHeight">Целевая высота (мм)</label>
-          <input type="number" id="targetHeight" value="200" step="1" min="20" max="1000" />
-        </div>
         <label class="checkbox-row">
           <input type="checkbox" id="autoHeight" checked />
           Брать высоту из имени файла (напр. 25см → 250 мм)
@@ -394,6 +390,16 @@
       return fallback;
     }
 
+    function detectPartNumberFromName(name) {
+      let base = name.replace(/\.stl$/i, "").trim();
+      base = base.replace(/[\s_-]*\d+(?:[.,]\d+)?\s*(?:см|cm|мм|mm)\b/gi, "").trim();
+      const mLead = base.match(/^(\d{2,10})(?:[\s_-]|$)/);
+      if (mLead) return mLead[1];
+      if (base.length > 0 && base.length <= 16) return base;
+      const mNum = base.match(/\d{2,10}/);
+      return mNum ? mNum[0] : "";
+    }
+
     function renderPendingFiles() {
       if (pendingFiles.length === 0) {
         selectedFilesEl.innerHTML = '<div class="file-list-empty">Файлы не выбраны</div>';
@@ -405,6 +411,7 @@
       selectedFilesEl.innerHTML = pendingFiles.map((item, idx) => {
         const sizeMb = (item.file.size / 1e6).toFixed(1);
         const h = item.height;
+        const pn = item.partNumber || "";
         const btns = presets.map(p =>
           `<button type="button" class="h-preset ${Number(h) === p ? "active" : ""}" data-idx="${idx}" data-h="${p}">${p}</button>`
         ).join("");
@@ -422,6 +429,10 @@
               <input type="number" class="h-input" data-idx="${idx}" value="${h}" min="20" max="1000" step="1" />
               <span style="font-size:12px;color:var(--muted);">мм</span>
             </div>
+            <div class="file-chip-controls" style="margin-top:6px;">
+              <span style="font-size:12px;color:var(--muted);">Номер на дне:</span>
+              <input type="text" class="pn-input" data-idx="${idx}" value="${escapeHtml(pn)}" placeholder="без гравировки" maxlength="32" style="flex:1;min-width:90px;padding:4px 8px;border-radius:6px;border:1px solid var(--card-border);background:#0f1115;color:var(--text);font-size:12px;" />
+            </div>
           </div>
         `;
       }).join("");
@@ -431,13 +442,14 @@
 
     function addFiles(files) {
       const auto = document.getElementById("autoHeight").checked;
-      const defH = parseFloat(document.getElementById("targetHeight").value) || 200;
+      const defH = 200;
       const incoming = Array.from(files).filter(f => f.name.toLowerCase().endsWith(".stl"));
       for (const f of incoming) {
         const exists = pendingFiles.some(p => p.file.name === f.name && p.file.size === f.size);
         if (!exists) {
           const h = auto ? detectHeightFromName(f.name, defH) : defH;
-          pendingFiles.push({ file: f, height: h });
+          const pn = detectPartNumberFromName(f.name);
+          pendingFiles.push({ file: f, height: h, partNumber: pn });
         }
       }
       renderPendingFiles();
@@ -459,6 +471,12 @@
     });
 
     selectedFilesEl.addEventListener("input", (e) => {
+      const pnInp = e.target.closest(".pn-input");
+      if (pnInp) {
+        const idx = parseInt(pnInp.dataset.idx, 10);
+        pendingFiles[idx].partNumber = pnInp.value.trim();
+        return;
+      }
       const inp = e.target.closest(".h-input");
       if (!inp) return;
       const idx = parseInt(inp.dataset.idx, 10);
@@ -501,6 +519,7 @@
         fd.append("hole_diam", document.getElementById("holeDiam").value);
         fd.append("num_holes", "2");
         fd.append("channel_diam", document.getElementById("channelDiam").value);
+        fd.append("part_number", (item.partNumber || "").trim());
         await fetch("/api/upload", { method: "POST", body: fd });
         await refreshJobs();
       }
@@ -547,7 +566,7 @@
                 <div class="job-title">${escapeHtml(j.filename)}</div>
                 <span class="badge ${j.status}">${escapeHtml(j.stage)}${duration}</span>
               </div>
-              <div class="meta">Высота: ${p.target_height} мм • Стенка: ${p.wall} мм • Дно: ${p.bottom} мм • Отверстия: Ø${p.hole_diam} мм</div>
+              <div class="meta">Высота: ${p.target_height} мм • Стенка: ${p.wall} мм • Дно: ${p.bottom} мм • Отверстия: Ø${p.hole_diam} мм${p.part_number ? ` • Номер: ${escapeHtml(p.part_number)}` : ""}</div>
               ${summaryHtml}
               ${warnHtml}
               ${errHtml}
